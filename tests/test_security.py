@@ -53,10 +53,10 @@ def test_audit_chain_detects_tampering(tmp_path):
     log.record("x", n=1)
     log.record("y", api_key="sk-abcdefghijklmnop")
     assert log.verify_chain()
-    assert "sk-abcdefghijklmnop" not in (tmp_path / "a.jsonl").read_text()
-    lines = (tmp_path / "a.jsonl").read_text().splitlines()
+    assert "sk-abcdefghijklmnop" not in (tmp_path / "a.jsonl").read_text(encoding="utf-8")
+    lines = (tmp_path / "a.jsonl").read_text(encoding="utf-8").splitlines()
     lines[0] = lines[0].replace('"n": 1', '"n": 2')
-    (tmp_path / "a.jsonl").write_text("\n".join(lines) + "\n")
+    (tmp_path / "a.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert not AuditLog(tmp_path / "a.jsonl").verify_chain()
 
 

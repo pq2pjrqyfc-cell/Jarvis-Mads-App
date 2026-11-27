@@ -8,7 +8,7 @@ def test_remember_search_forget_and_index(tmp_path):
     assert m.remember("mads foretrækker kaffe uden mælk", "Preferences").id == e.id  # ingen dubletter
     hits = m.search("hvordan drikker Mads sin kaffe")
     assert hits and hits[0][1].id == e.id
-    assert "kaffe uden mælk" in (tmp_path / "JARVIS_MEMORY.md").read_text()
+    assert "kaffe uden mælk" in (tmp_path / "JARVIS_MEMORY.md").read_text(encoding="utf-8")
     assert "kaffe" in m.context_for("noget helt andet")  # præferencer er altid med
     assert m.forget(e.id) and not m.search("kaffe")
 

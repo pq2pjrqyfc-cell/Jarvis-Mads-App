@@ -47,7 +47,7 @@ async def test_pending_approvals_expire(jarvis, providers):
 async def test_conversation_log_written(jarvis):
     await jarvis.assistant.handle("status")
     logs = list((jarvis.cfg.data_dir / "memory" / "conversations").glob("*.md"))
-    assert logs and "status" in logs[0].read_text()
+    assert logs and "status" in logs[0].read_text(encoding="utf-8")
 
 
 def test_memory_api_bad_input_is_400(jarvis):
