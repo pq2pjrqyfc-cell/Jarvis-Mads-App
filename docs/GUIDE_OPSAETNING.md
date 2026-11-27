@@ -1,7 +1,8 @@
 # Sæt Jarvis op på din PC – trin for trin
 
-Denne guide kræver ingen programmeringserfaring. Regn med 20–30 minutter første gang.
-Du skal bruge: din Windows-PC og en betalingskort-konto hos mindst én AI-udbyder (eller Ollama, som er gratis).
+Denne guide kræver ingen programmeringserfaring.
+
+> **Status for Mads' PC (Windows 11 Home, RTX 4070):** Claude har allerede lagt filerne i `OneDrive\Jarvis AI APP\Jarvis`, installeret Python og Ollama, hentet den lokale model Gemma 3 (12B) og fundet din danske Piper-stemme. **Du kan springe trin 1 og 2 over og starte ved trin 3**, eller helt ved trin 5, hvis du foreløbig kun vil bruge den gratis lokale AI.
 
 ---
 
@@ -61,6 +62,9 @@ Jarvis skal bruge en "API-nøgle" for at tænke. **Et almindeligt ChatGPT Plus- 
 4. Når der står **Jarvis kører**, åbner din browser automatisk med Jarvis.
 5. **Lad det sorte vindue stå åbent**, så længe du bruger Jarvis. Lukker du det, slukker Jarvis.
 
+## Jarvis' stemme
+Har du Piper med en dansk stemme i `C:\Users\<dig>\piper` (det har du), taler Jarvis automatisk med den: lokalt, gratis og uden at sende tekst til nettet. Munden på avataren følger lyden. Uden Piper bruges browserens stemme.
+
 ## Trin 6 – Tjek at nøglen virker
 I Jarvis: klik fanen **System** → **Test modeller**.
 - ✓ grøn ud for fx *gemini/flash* betyder, at alt virker.
@@ -83,7 +87,8 @@ Fanen **System** → **Sæt PIN** → vælg mindst 4 cifre. PIN'en kræves til a
 4. Gem, luk det sorte Jarvis-vindue og start `start_jarvis.bat` igen.
 5. Spørg Jarvis: *"Hvilke lys har jeg?"* Han må gerne læse status selv, men spørger om lov, før han tænder og slukker ting.
 
-## Trin 9 – Brug Jarvis fra telefon eller iPad (samme Wi-Fi)
+## Trin 9 – Brug Jarvis fra telefon eller iPad (samme hjemmenetværk)
+*Din PC er tilsluttet med kabel. Det er fint: telefonen skal blot være på Wi-Fi fra den samme router derhjemme.*
 1. Start **start_jarvis_netvaerk.bat** i stedet for `start_jarvis.bat`.
 2. Windows Firewall spørger måske, om Python må bruge netværket. Vælg **Private netværk** → **Tillad**.
 3. I det sorte vindue står en linje *"Fra telefon/iPad på samme Wi-Fi: http://192.168.x.x:8765/?token=…"*. Åbn præcis den adresse på telefonen.

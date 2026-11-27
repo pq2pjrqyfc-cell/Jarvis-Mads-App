@@ -1,5 +1,10 @@
 # Ændringslog
 
+## v0.2.1 – 2026-11-27
+- Lokal dansk stemme via Piper (`da_DK-talesyntese-medium`), med mundbevægelse styret af lydens styrke. Browserens stemme bruges kun som reserve.
+- Lokal AI som standard til hverdagschat: Gemma 3 12B via Ollama (gratis, passer til RTX 4070). Cloud-modeller bruges kun til tunge opgaver.
+- Guide tilpasset Mads' PC (kabelnetværk, forudinstalleret software).
+
 ## v0.2 – 2026-11-27
 ### Rettede fejl (fundet ved test af v0.1)
 1. **Sikkerhed:** Nødstop stoppede ikke lokale kommandoer ("husk …" virkede stadig). Nu blokerer nødstop alt.

@@ -3,8 +3,8 @@
 // til Googles server. Lokal wake word (openWakeWord) og lokal STT (faster-whisper) er næste fase,
 // jf. docs/DEVELOPMENT_PLAN.md. Mikrofonen er kun aktiv, når brugeren har slået det til.
 export class Voice {
-  constructor({ onLevel, onMouth, onState, onText }) {
-    Object.assign(this, { onLevel, onMouth, onState, onText });
+  constructor({ onLevel, onMouth, onState, onText, tts }) {
+    Object.assign(this, { onLevel, onMouth, onState, onText, tts });
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.supported = !!SR; this.SR = SR; this.wake = false; this.busy = false; this.followUntil = 0;
   }
@@ -51,7 +51,36 @@ export class Voice {
     r.onend = () => setTimeout(() => this._listenWake(), 300);
     try { r.start(); } catch {}
   }
-  speak(text) {
+  // Foretræk lokal Piper-stemme (via kernen). Mundbevægelse styres af lydens faktiske styrke.
+  async speak(text) {
+    if (this.tts) {
+      try {
+        const buf = await this.tts(text);
+        if (buf) return this._play(buf);
+      } catch { /* fald tilbage til browserens stemme */ }
+    }
+    this._speakBrowser(text);
+  }
+  async _play(buf) {
+    this.ac = this.ac || new AudioContext();
+    if (this.ac.state === "suspended") await this.ac.resume();
+    this.src?.stop();
+    const audio = await this.ac.decodeAudioData(buf);
+    const src = this.ac.createBufferSource(), an = this.ac.createAnalyser();
+    an.fftSize = 512; src.buffer = audio; src.connect(an); an.connect(this.ac.destination); this.src = src;
+    const data = new Uint8Array(an.fftSize);
+    this.busy = true; this.onState("speaking");
+    let playing = true;
+    const loop = () => {
+      if (!playing) return;
+      an.getByteTimeDomainData(data); let s = 0;
+      for (const v of data) s += ((v - 128) / 128) ** 2;
+      this.onMouth(Math.min(1, Math.sqrt(s / data.length) * 5)); requestAnimationFrame(loop);
+    };
+    src.onended = () => { playing = false; this.busy = false; this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    src.start(); loop();
+  }
+  _speakBrowser(text) {
     if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, ""));

@@ -31,7 +31,14 @@ const voice = new Voice({
   onLevel: (v) => avatar.setMic(v), onMouth: (v) => avatar.setMouth(v),
   onState: (s) => showState(s === "idle" ? serverState : s),
   onText: (t) => send(t),
+  tts: async (text) => {
+    if (piper === false) return null;
+    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
+    if (r.status === 404) { piper = false; return null; }
+    return r.ok ? r.arrayBuffer() : null;
+  },
 });
+let piper = null;
 $("mic").onclick = () => voice.pushToTalk();
 $("wake").onchange = (e) => voice.setWake(e.target.checked);
 

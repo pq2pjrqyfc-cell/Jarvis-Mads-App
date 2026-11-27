@@ -50,7 +50,7 @@ export class ParticleAvatar {
     const dt = Math.min(0.05, (ts - (this.last || ts)) / 1000); this.last = ts; this.t += dt;
     const { ctx, w, h, t } = this, tgt = this.colors[this.state];
     for (let i = 0; i < 3; i++) this.col[i] += (tgt[i] - this.col[i]) * Math.min(1, dt * 4);
-    if (this.state === "speaking" && this.mouthTarget === 0) this.setMouth(0.3 + 0.3 * Math.sin(t * 17) * Math.sin(t * 5.3));
+    if (this.state === "speaking" && this.mouthTarget === 0 && !this.realAudio) this.setMouth(0.3 + 0.3 * Math.sin(t * 17) * Math.sin(t * 5.3));
     this.mouth += (this.mouthTarget - this.mouth) * Math.min(1, dt * 18);
     if (this.state !== "speaking") this.mouthTarget *= 0.85;
     ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(2,6,12,0.35)"; ctx.fillRect(0, 0, w, h);

@@ -10,7 +10,7 @@ import hmac
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -46,6 +46,10 @@ class PinIn(BaseModel):
 class KillIn(BaseModel):
     enabled: bool
     pin: str | None = None
+
+
+class TtsIn(BaseModel):
+    text: str
 
 
 class IncomingIn(BaseModel):
@@ -170,6 +174,25 @@ def create_app(j: Jarvis) -> FastAPI:
         a.audit.record("permission_change", category=body.category, enabled=body.enabled)
         j.save_security()
         return {"standing_grants": sorted(a.policy.standing_grants)}
+
+    # ---------- lokal tale (Piper) ----------
+    from ..voice.tts import PiperTTS
+    tts = PiperTTS()
+
+    @app.get("/api/tts/info", dependencies=[Depends(auth)])
+    def tts_info():
+        return tts.info()
+
+    @app.post("/api/tts", dependencies=[Depends(auth)])
+    async def tts_speak(body: TtsIn):
+        if not tts.available:
+            raise HTTPException(404, "Piper er ikke installeret")
+        try:
+            return Response(await tts.synth(body.text), media_type="audio/wav")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            raise HTTPException(500, f"Piper fejlede: {type(e).__name__}")
 
     # ---------- iPhone-bro (Shortcuts) ----------
     @app.post("/api/bridge/ask", dependencies=[Depends(auth)])
