@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/
+config/jarvis.yaml
+config/secrets*
+*.log
+.pytest_cache/

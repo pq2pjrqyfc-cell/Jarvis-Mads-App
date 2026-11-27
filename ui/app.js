@@ -1,0 +1,116 @@
+import { ParticleAvatar } from "./avatar.js";
+import { Voice } from "./voice.js";
+
+const params = new URLSearchParams(location.search);
+let token = params.get("token") || "";
+try { if (token) localStorage.setItem("jarvis_token", token); else token = localStorage.getItem("jarvis_token") || ""; } catch {}
+if (params.get("token")) history.replaceState(null, "", "/");
+
+const $ = (id) => document.getElementById(id);
+const avatar = new ParticleAvatar($("avatar"));
+const LABELS = { standby: "Standby", listening: "Lytter", thinking: "Tænker", speaking: "Taler",
+  working: "Arbejder", approval: "Kræver godkendelse", error: "Opmærksomhed" };
+let serverState = "standby";
+function showState(s) { avatar.setState(s); $("state").textContent = LABELS[s] || s; }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(opts.headers || {}) } });
+  if (r.status === 401) { addMsg("jarvis", "Jeg mangler adgangsnøglen. Åbn linket, som Jarvis skrev ved opstart."); throw new Error("401"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  return r.json();
+}
+
+function addMsg(who, text, meta = "") {
+  const d = document.createElement("div"); d.className = `msg ${who}`; d.textContent = text;
+  if (meta) { const m = document.createElement("span"); m.className = "meta"; m.textContent = meta; d.append(m); }
+  $("log").append(d); $("log").scrollTop = 1e9;
+}
+
+// ---- tale ----
+const voice = new Voice({
+  onLevel: (v) => avatar.setMic(v), onMouth: (v) => avatar.setMouth(v),
+  onState: (s) => showState(s === "idle" ? serverState : s),
+  onText: (t) => send(t),
+});
+$("mic").onclick = () => voice.pushToTalk();
+$("wake").onchange = (e) => voice.setWake(e.target.checked);
+
+async function send(text) {
+  if (!text.trim()) return;
+  addMsg("user", text);
+  try {
+    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName() }) });
+    addMsg("jarvis", r.text, r.model + (r.tools_used?.length ? " · " + r.tools_used.join(", ") : ""));
+    if (r.approval) askApproval(r.approval);
+    if ($("speak").checked) voice.speak(r.text);
+  } catch (e) { if (e.message !== "401") addMsg("jarvis", "Forbindelsen til kernen fejlede: " + e.message); }
+}
+$("chat").onsubmit = (e) => { e.preventDefault(); const v = $("msg").value; $("msg").value = ""; send(v); };
+
+function deviceName() { return /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? "mobile" : "desktop"; }
+
+// ---- godkendelser ----
+function askApproval(p) {
+  $("approval").hidden = false;
+  $("approval-text").textContent = `Jarvis vil udføre "${p.tool}" (${p.risk}). ${p.reason}\n${JSON.stringify(p.args)}`;
+  $("approval-pin").hidden = !p.require_pin; $("approval-pin").value = "";
+  const done = async (ok) => {
+    $("approval").hidden = true;
+    const r = await api("/api/approve", { method: "POST", body: JSON.stringify({ id: p.id, approve: ok, pin: $("approval-pin").value || null }) });
+    addMsg("jarvis", r.text);
+  };
+  $("approve-yes").onclick = () => done(true); $("approve-no").onclick = () => done(false);
+}
+
+// ---- faner ----
+document.querySelectorAll(".tab").forEach((b) => b.onclick = () => {
+  document.querySelectorAll(".tab, .tabpane").forEach((x) => x.classList.remove("active"));
+  b.classList.add("active"); $("tab-" + b.dataset.tab).classList.add("active");
+  if (b.dataset.tab === "memory") loadMemory(); if (b.dataset.tab === "system") loadSystem();
+});
+
+async function loadMemory(q = "") {
+  const items = await api("/api/memory" + (q ? "?q=" + encodeURIComponent(q) : ""));
+  const ul = $("memlist"); ul.innerHTML = "";
+  if (!items.length) ul.innerHTML = "<li><small>Intet endnu. Sig fx: husk at jeg foretrækker kort svar.</small></li>";
+  for (const e of items) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button class="ghost" title="Glem">✕</button>`;
+    li.firstChild.textContent = e.text; const s = document.createElement("small"); s.textContent = " " + e.section; li.firstChild.append(s);
+    li.lastChild.onclick = async () => { await api("/api/memory/" + e.id, { method: "DELETE" }); loadMemory(q); };
+    ul.append(li);
+  }
+}
+$("memsearch").onsubmit = (e) => { e.preventDefault(); loadMemory($("memq").value); };
+
+async function loadSystem() {
+  const s = await api("/api/status"), a = await api("/api/audit?n=30"), b = s.budget;
+  $("sys").innerHTML = "";
+  const rows = [["Tilstand", LABELS[s.state]], ["Modeller", s.models.join(", ")],
+    ["Forbrug i dag", `$${b.today.toFixed(4)} / $${b.limits.daily}`], ["Forbrug måned", `$${b.month.toFixed(4)} / $${b.limits.monthly}`],
+    ["Værktøjer", s.tools.join(", ")], ["Stående tilladelser", s.standing_grants.join(", ") || "ingen"],
+    ["PIN", s.pin_set ? "sat" : "ikke sat"], ["Nødstop", s.kill_switch ? "AKTIV" : "fra"], ["Audit-kæde", s.audit_ok ? "intakt" : "BRUDT"]];
+  for (const [k, v] of rows) { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v; dd.style.margin = 0; $("sys").append(dt, dd); }
+  $("kill").textContent = s.kill_switch ? "Genaktivér Jarvis" : "Nødstop";
+  $("kill").onclick = async () => {
+    const pin = s.kill_switch && s.pin_set ? prompt("PIN for at genaktivere") : null;
+    await api("/api/security/kill", { method: "POST", body: JSON.stringify({ enabled: !s.kill_switch, pin }) }); loadSystem();
+  };
+  $("audit").innerHTML = "";
+  for (const e of a.entries.reverse()) { const li = document.createElement("li"); li.textContent = `${new Date(e.ts * 1000).toLocaleTimeString("da-DK")} ${e.event} ${JSON.stringify(e.data)}`; $("audit").append(li); }
+}
+$("setpin").onclick = async () => {
+  const old = prompt("Nuværende PIN (tom hvis ingen)") || null, n = prompt("Ny PIN (mindst 4 cifre)");
+  if (!n) return;
+  try { await api("/api/security/pin", { method: "POST", body: JSON.stringify({ new_pin: n, old_pin: old }) }); alert("PIN gemt."); loadSystem(); }
+  catch (e) { alert("Fejl: " + e.message); }
+};
+
+// ---- live tilstand fra kernen ----
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.kind === "state") { serverState = m.state; if (!voice.busy) showState(m.state); } };
+  ws.onclose = () => setTimeout(connect, 2000);
+}
+connect();
+addMsg("jarvis", "Hvordan kan jeg hjælpe dig i dag, hr.?");

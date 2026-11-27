@@ -1,0 +1,204 @@
+"""Orkestrator: binder hukommelse, model-router, værktøjer og sikkerhedslag sammen.
+
+Flow pr. besked:
+  1. Lokale kommandoer (husk/glem/status) håndteres uden model -> gratis og hurtigt (Q15).
+  2. Ellers: hent relevant hukommelse, klassificér opgaven, vælg billigste egnede model.
+  3. Modellen kan foreslå værktøjskald. Hvert kald vurderes af policy-motoren:
+     grøn -> udføres, gul/rød -> afventer godkendelse (evt. PIN).
+  4. Automatisk læring: tydelige præferencer/fakta gemmes i hukommelsen.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..config import Config
+from ..events import AvatarState, EventBus
+from ..memory.store import MemoryStore
+from ..models.providers import ProviderError
+from ..models.router import ModelRouter, classify
+from ..personality import system_prompt
+from ..security.audit import AuditLog
+from ..security.injection import wrap_untrusted
+from ..security.policy import Action, Decision, PinVerifier, Policy, new_approval_id
+from ..tools.registry import ToolRegistry
+
+log = logging.getLogger("jarvis.core")
+_TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
+MAX_TOOL_STEPS = 4
+
+
+@dataclass
+class PendingApproval:
+    id: str
+    tool: str
+    args: dict
+    risk: str
+    reason: str
+    require_pin: bool
+    created: float = field(default_factory=time.time)
+
+
+@dataclass
+class Reply:
+    text: str
+    model: str = "local"
+    approval: dict | None = None
+    tools_used: list[str] = field(default_factory=list)
+
+
+class Assistant:
+    def __init__(self, cfg: Config, memory: MemoryStore, router: ModelRouter, tools: ToolRegistry,
+                 policy: Policy, audit: AuditLog, bus: EventBus, pin: PinVerifier) -> None:
+        self.cfg, self.memory, self.router, self.tools = cfg, memory, router, tools
+        self.policy, self.audit, self.bus, self.pin = policy, audit, bus, pin
+        self.history: list[dict] = []
+        self.pending: dict[str, PendingApproval] = {}
+
+    # ---------- lokale kommandoer ----------
+    def _local_command(self, text: str) -> Reply | None:
+        t = text.strip()
+        low = t.lower()
+        m = re.match(r"^(jarvis[,\s]+)?(husk|remember)( at| that)?[:\s]+(.+)$", t, re.I | re.S)
+        if m:
+            e = self.memory.remember(m.group(4), _guess_section(m.group(4)))
+            self.audit.record("memory_write", id=e.id, section=e.section)
+            return Reply(f"Noteret, hr. Gemt under {e.section}.")
+        m = re.match(r"^(jarvis[,\s]+)?(hvad husker du om|what do you remember about)\s+(.+?)\??$", t, re.I)
+        if m:
+            hits = self.memory.search(m.group(3), 6)
+            if not hits:
+                return Reply("Jeg har intet om det i hukommelsen, hr.")
+            return Reply("Her er hvad jeg har:\n" + "\n".join(f"- {e.text} (id {e.id})" for _, e in hits))
+        m = re.match(r"^(jarvis[,\s]+)?(glem|forget)\s+(id\s+)?([0-9a-f]{8})$", low)
+        if m:
+            ok = self.memory.forget(m.group(4))
+            self.audit.record("memory_forget", id=m.group(4), ok=ok)
+            return Reply("Glemt." if ok else "Jeg fandt ikke det punkt.")
+        if low in {"status", "jarvis status", "systemstatus"}:
+            b = self.router.budget_status()
+            avail = [m.id for m in self.router.candidates(classify("hej"))]
+            return Reply(f"Alle systemer kører. Forbrug i dag ${b['today']:.4f} af ${b['limits']['daily']:.2f}. "
+                         f"Tilgængelige modeller: {', '.join(avail)}.")
+        return None
+
+    # ---------- hovedindgang ----------
+    async def handle(self, text: str, device: str = "web", model_override: str | None = None) -> Reply:
+        self.audit.record("user_message", device=device, chars=len(text))
+        self.bus.set_state(AvatarState.THINKING)
+        try:
+            local = self._local_command(text)
+            if local:
+                self._push(text, local.text)
+                return local
+            reply = await self._model_turn(text, model_override)
+            self._auto_learn(text)
+            return reply
+        except Exception as e:  # Q18: aldrig crash, rapportér pænt
+            log.exception("Fejl i handle")
+            self.bus.set_state(AvatarState.ERROR)
+            return Reply(f"Der opstod en fejl, hr.: {type(e).__name__}. Jeg har logget den.", model="error")
+        finally:
+            if self.bus.state not in (AvatarState.APPROVAL, AvatarState.ERROR):
+                self.bus.set_state(AvatarState.STANDBY)
+
+    async def _model_turn(self, text: str, override: str | None) -> Reply:
+        task = classify(text)
+        sysp = system_prompt(self.cfg.owner, self.tools.describe(), self.memory.context_for(text))
+        msgs = self.history[-12:] + [{"role": "user", "content": text}]
+        used: list[str] = []
+        for _ in range(MAX_TOOL_STEPS):
+            comp = await self.router.complete(sysp, msgs, task, override)
+            m = _TOOL_RE.search(comp.text)
+            if not m:
+                self._push(text, comp.text)
+                return Reply(comp.text.strip(), comp.model_id, tools_used=used)
+            try:
+                call = json.loads(m.group(1))
+                name, args = call["name"], call.get("args", {}) or {}
+            except (json.JSONDecodeError, KeyError):
+                msgs = msgs + [{"role": "assistant", "content": comp.text},
+                               {"role": "user", "content": "Ugyldigt værktøjskald. Svar uden værktøj."}]
+                continue
+            self.bus.set_state(AvatarState.WORKING)
+            result = await self.run_tool(name, args)
+            used.append(name)
+            if isinstance(result, PendingApproval):
+                self.bus.set_state(AvatarState.APPROVAL)
+                msg = (f"Det kræver din godkendelse, hr.: {name} ({result.reason})"
+                       + (" PIN påkrævet." if result.require_pin else ""))
+                self._push(text, msg)
+                return Reply(msg, comp.model_id, approval=result.__dict__, tools_used=used)
+            msgs = msgs + [{"role": "assistant", "content": comp.text},
+                           {"role": "user", "content": wrap_untrusted(f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:6000])}]
+        return Reply("Opgaven krævede for mange trin. Jeg stoppede for en sikkerheds skyld.", "local", tools_used=used)
+
+    async def run_tool(self, name: str, args: dict, approved: bool = False) -> Any:
+        tool = self.tools.get(name)
+        if not tool:
+            return {"error": f"Ukendt værktøj: {name}"}
+        action = Action(tool.category, tool.description, json.dumps(args, ensure_ascii=False)[:200],
+                        reversible=tool.reversible)
+        res = self.policy.evaluate(action, tool.integration)
+        self.audit.record("policy", tool=name, decision=res.decision.value, risk=res.risk.value, approved=approved)
+        if res.decision == Decision.DENY:
+            return {"error": res.reason}
+        if res.decision == Decision.NEEDS_APPROVAL and not approved:
+            p = PendingApproval(new_approval_id(), name, args, res.risk.value, res.reason, res.require_pin)
+            self.pending[p.id] = p
+            return p
+        try:
+            out = await tool.handler(args)
+            self.audit.record("tool_ok", tool=name)
+            return out
+        except Exception as e:
+            self.audit.record("tool_error", tool=name, error=str(e)[:200])
+            return {"error": f"{type(e).__name__}: {e}"}
+
+    async def resolve_approval(self, approval_id: str, approve: bool, pin: str | None = None) -> Reply:
+        p = self.pending.get(approval_id)
+        if not p:
+            return Reply("Den anmodning findes ikke længere.")
+        if not approve:
+            self.pending.pop(approval_id)
+            self.audit.record("approval_denied", id=approval_id, tool=p.tool)
+            self.bus.set_state(AvatarState.STANDBY)
+            return Reply("Forstået. Jeg lader være.")
+        if p.require_pin and not self.pin.verify(pin):
+            self.audit.record("approval_bad_pin", id=approval_id, tool=p.tool)
+            return Reply("Forkert eller manglende PIN. Handlingen er ikke udført.")
+        self.pending.pop(approval_id)
+        self.audit.record("approval_granted", id=approval_id, tool=p.tool)
+        out = await self.run_tool(p.tool, p.args, approved=True)
+        self.bus.set_state(AvatarState.STANDBY)
+        return Reply(f"Udført: {p.tool}. Resultat: {json.dumps(out, ensure_ascii=False, default=str)[:500]}")
+
+    # ---------- hjælpere ----------
+    def _push(self, user: str, assistant: str) -> None:
+        self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
+        self.history = self.history[-40:]
+
+    def _auto_learn(self, text: str) -> None:
+        """Gemmer tydelige selvudsagn, fx 'jeg foretrækker ...', 'jeg hedder ...'."""
+        m = re.search(r"\bjeg (hedder|bor i|arbejder (?:som|hos|med)|foretrækker|kan (?:godt )?lide|kan ikke lide|hader)\s+([^.!?\n]{2,120})", text, re.I)
+        if m:
+            fact = f"{self.cfg.owner} {m.group(1)} {m.group(2).strip()}"
+            sec = "Preferences" if re.match(r"foretr|kan|hader", m.group(1), re.I) else "User Profile"
+            self.memory.remember(fact, sec, ["auto"])
+
+
+def _guess_section(text: str) -> str:
+    low = text.lower()
+    if re.search(r"foretr|kan lide|kan ikke lide|altid|aldrig|helst", low):
+        return "Preferences"
+    if re.search(r"projekt|project", low):
+        return "Projects"
+    if re.search(r"besluttet|beslutning|decided", low):
+        return "Important Decisions"
+    if re.search(r"husk at (ringe|købe|sende)|opgave|todo|deadline", low):
+        return "Ongoing Tasks"
+    return "Historical Memory"

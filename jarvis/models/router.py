@@ -1,0 +1,132 @@
+"""Model-router med økonomisk standard (Q15).
+
+1. Klassificér opgaven -> krævede evner + minimumsniveau.
+2. Vælg den billigste tilgængelige model, der opfylder kravene.
+3. Fallback til næste kandidat ved fejl/rate limit. Til sidst offline-provider.
+4. Registrér forbrug og håndhæv dag/uge/måned-budget. Ved overskredet budget: kun gratis modeller.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..config import Budget, ModelSpec
+from .providers import Completion, Provider, ProviderError
+
+log = logging.getLogger("jarvis.router")
+
+
+@dataclass
+class TaskProfile:
+    kind: str
+    min_tier: int
+    caps: tuple[str, ...] = ("chat",)
+
+
+_COMPLEX = re.compile(r"analys|strateg|sammenlign|vurder|beslut|arkitektur|plan for|grundig|detaljeret|explain in depth|compare", re.I)
+_CODE = re.compile(r"\b(kode|code|python|javascript|funktion|bug|fejl i koden|script|regex|sql)\b", re.I)
+_SIMPLE = re.compile(r"^(hej|hey|hi|tak|godmorgen|godnat|hvad er klokken|ok|okay)\b", re.I)
+
+
+def classify(text: str, has_image: bool = False) -> TaskProfile:
+    if has_image:
+        return TaskProfile("vision", 1, ("chat", "vision"))
+    if _CODE.search(text):
+        return TaskProfile("code", 2, ("chat", "code"))
+    if _COMPLEX.search(text) or len(text) > 1500:
+        return TaskProfile("complex", 2, ("chat",))
+    if _SIMPLE.search(text.strip()) and len(text) < 60:
+        return TaskProfile("simple", 0, ("chat",))
+    return TaskProfile("chat", 1, ("chat",))
+
+
+class UsageLedger:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def add(self, model_id: str, kind: str, cost: float, tin: int, tout: int) -> None:
+        with self._lock, self.path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": dt.datetime.now().isoformat(), "model": model_id, "kind": kind,
+                                "usd": round(cost, 6), "in": tin, "out": tout}) + "\n")
+
+    def _rows(self) -> list[dict]:
+        if not self.path.exists():
+            return []
+        return [json.loads(l) for l in self.path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def spent_since(self, since: dt.datetime) -> float:
+        return sum(r["usd"] for r in self._rows() if dt.datetime.fromisoformat(r["ts"]) >= since)
+
+    def summary(self) -> dict:
+        now = dt.datetime.now()
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        rows = self._rows()
+        by_model: dict[str, float] = {}
+        for r in rows:
+            by_model[r["model"]] = by_model.get(r["model"], 0) + r["usd"]
+        return {"today": self.spent_since(day), "week": self.spent_since(day - dt.timedelta(days=day.weekday())),
+                "month": self.spent_since(day.replace(day=1)), "by_model": by_model, "calls": len(rows)}
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class ModelRouter:
+    def __init__(self, models: list[ModelSpec], providers: dict[str, Provider], budget: Budget, ledger: UsageLedger):
+        self.models = models
+        self.providers = providers
+        self.budget = budget
+        self.ledger = ledger
+
+    def budget_status(self) -> dict:
+        s = self.ledger.summary()
+        s["limits"] = {"daily": self.budget.daily_usd, "weekly": self.budget.weekly_usd, "monthly": self.budget.monthly_usd}
+        s["over_budget"] = (s["today"] >= self.budget.daily_usd or s["week"] >= self.budget.weekly_usd
+                            or s["month"] >= self.budget.monthly_usd)
+        s["near_budget"] = s["today"] >= 0.8 * self.budget.daily_usd or s["month"] >= 0.8 * self.budget.monthly_usd
+        return s
+
+    def candidates(self, task: TaskProfile, override: str | None = None) -> list[ModelSpec]:
+        avail = [m for m in self.models if m.provider in self.providers and self.providers[m.provider].available()]
+        if override:
+            chosen = [m for m in avail if m.id == override]
+            if chosen:
+                return chosen + [m for m in avail if m.provider == "offline"]
+        over = self.budget_status()["over_budget"]
+        if over:
+            avail = [m for m in avail if m.in_per_mtok == 0 and m.out_per_mtok == 0]
+        capable = [m for m in avail if all(c in m.caps for c in task.caps) and m.provider != "offline"]
+        price = lambda m: (m.in_per_mtok + 4 * m.out_per_mtok)  # noqa: E731  (output vejer typisk mest)
+        primary = sorted([m for m in capable if m.tier >= task.min_tier], key=lambda m: (m.tier, price(m)))
+        # nedgradering hvis intet på niveauet er tilgængeligt (bedre et svar end intet)
+        lower = sorted([m for m in capable if m.tier < task.min_tier], key=lambda m: (-m.tier, price(m)))
+        # sidste udvej: modeller uden de ekstra evner (fx 'code'), men som kan chatte
+        degraded = sorted([m for m in avail if "chat" in m.caps and m.provider != "offline"
+                           and m not in capable], key=lambda m: (-m.tier, price(m)))
+        offline = [m for m in avail if m.provider == "offline"]
+        return primary + lower + degraded + offline
+
+    async def complete(self, system: str, messages: list[dict], task: TaskProfile,
+                       override: str | None = None, max_tokens: int = 800) -> Completion:
+        errors = []
+        for spec in self.candidates(task, override):
+            try:
+                comp = await self.providers[spec.provider].complete(system, messages, spec.model, max_tokens)
+                comp.model_id = spec.id
+                cost = spec.cost(comp.tokens_in, comp.tokens_out)
+                self.ledger.add(spec.id, task.kind, cost, comp.tokens_in, comp.tokens_out)
+                if errors:
+                    log.warning("Fallback brugt: %s efter fejl %s", spec.id, errors)
+                return comp
+            except (ProviderError, Exception) as e:  # netværk, rate limit, kvote ...
+                errors.append(f"{spec.id}: {e}")
+                log.warning("Model %s fejlede: %s", spec.id, e)
+        raise ProviderError("Ingen modeller svarede: " + "; ".join(errors))

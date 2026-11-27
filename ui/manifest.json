@@ -1,0 +1,3 @@
+{"name": "Jarvis", "short_name": "Jarvis", "start_url": "/", "display": "standalone",
+ "background_color": "#02060c", "theme_color": "#02060c",
+ "icons": [{"src": "/ui/assets/avatar_reference.png", "sizes": "512x512", "type": "image/png"}]}
