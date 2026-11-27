@@ -40,11 +40,17 @@ _FAKE_CLAIM = re.compile(r"(forslag(et)?\s+(er\s+)?(oprettet|lavet|klar)|har (op
                          r"|proposal (created|id)|(ændring|rettelse)(en)? er (lavet|gemt|foretaget))", re.I)
 
 
-def _claims_fake_change(text: str, used: list[str], asked: str = "") -> bool:
+_DONE_CLAIM = re.compile(r"\b(har|er (nu )?|blev )(nu )?(tilføjet|ændret|rettet|opdateret|indsat|lagt ind|skrevet|fjernet|"
+                         r"oprettet|gemt)\b|\b(added|updated|changed|modified|inserted)\b", re.I)
+
+
+def _claims_fake_change(text: str, used: list[str], asked: str = "", strict: bool = False) -> bool:
     """Sand hvis svaret lyder som en udført/foreslået kodeændring, men intet kode-værktøj blev kaldt."""
     if any(u in ("code_propose", "code_apply", "code_rollback", "selfdev_list") for u in used):
         return False
     ids = set(_FAKE_ID.findall(text or "")) - set(_FAKE_ID.findall(asked or ""))
+    if strict and _DONE_CLAIM.search(text or ""):   # kodeopgave uden kodeværktøj: "jeg har tilføjet ..." er usandt
+        return True
     return bool(ids) or bool(_FAKE_CLAIM.search(text or "") and
                                                      re.search(r"\.(py|js|css|html|md|bat)\b|kode", text or "", re.I))
 
@@ -221,16 +227,19 @@ class Assistant:
             user["images"] = images[:4]
         msgs = self.history[-12:] + [user]
         out = await self.run_loop(self.system_prompt(text), msgs, task, override)
-        if out["approval"] is None and not out.get("exhausted") and _claims_fake_change(out["text"], out["used"], text):
+        if out["approval"] is None and not out.get("exhausted") and _claims_fake_change(out["text"], out["used"], text, task.kind == "code"):
             # modellen påstår, at den har lavet/foreslået en kodeændring uden at have kaldt værktøjet -> prøv igen
             # med en værktøjsstærk model; lykkes det ikke, så sig det ærligt i stedet for at vise et opdigtet svar
             self.audit.record("fake_change_blocked", model=out["model"])
             code_task = TaskProfile("code", 2, ("chat", "code"))
             if not override:
                 out = await self.run_loop(self.system_prompt(text), msgs, code_task, None)
-            if out["approval"] is None and not out.get("exhausted") and _claims_fake_change(out["text"], out["used"], text):
-                out["text"] = ("Jeg fik ikke oprettet et rigtigt ændringsforslag denne gang (modellen svarede uden at bruge "
-                               "værktøjerne). Prøv igen, eller vælg en stærkere model.")
+            if out["approval"] is None and not out.get("exhausted") and _claims_fake_change(out["text"], out["used"], text, task.kind == "code"):
+                tight = self.router.budget_status().get("near_budget") if hasattr(self.router, "budget_status") else False
+                out["text"] = ("Jeg fik ikke lavet ændringen denne gang: modellen svarede uden at bruge kodeværktøjerne, "
+                               "så intet er ændret." + (" Dagsbudgettet er næsten brugt, så kun den lokale model var "
+                               "tilgængelig. Prøv igen i morgen, eller hæv budgettet." if tight else
+                               " Prøv igen, eller vælg en stærkere model."))
         p = out["approval"]
         if p is not None:
             self.bus.set_state(AvatarState.APPROVAL)

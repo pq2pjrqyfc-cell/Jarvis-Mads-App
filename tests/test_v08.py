@@ -86,7 +86,7 @@ def test_invented_proposal_is_retried_and_never_shown(jarvis, providers):
         providers[k].script = ["Forslaget er oprettet med id 20261127-225724-e973."]
     providers["strong"].script = ["Forslag 20261127-111111-abcd er lavet i koden."]
     r = asyncio.run(jarvis.assistant.handle("Kan du gøre hilsenen venligere?"))
-    assert "20261127" not in r.text and "ikke oprettet" in r.text
+    assert "20261127" not in r.text and "intet er ændret" in r.text
     assert providers["strong"].calls, "skulle prøve igen med en kodestærk model"
 
 
@@ -122,3 +122,13 @@ def test_voice_store_finish_removes_outliers_and_sets_threshold(tmp_path):
     r = st.finish()
     assert r["ok"] and r["samples"] == 7 and r["removed"] == 1 and 0.62 <= r["threshold"] <= 0.82
     assert st.score(me) > r["threshold"]
+
+
+def test_code_task_on_cheap_fallback_cannot_claim_it_changed_files(jarvis, providers):
+    import asyncio
+    # 27-11 modeltest: budget brugt -> lokal model svarede "Jeg har tilføjet kommentaren i README.md" (usandt)
+    for p in providers.values():
+        if hasattr(p, "script"):
+            p.script = ["Jeg har tilføjet en kommentar øverst i README.md."] * 3
+    r = asyncio.run(jarvis.assistant.handle("Foreslå en kommentar i README.md"))
+    assert "har tilføjet" not in r.text and "intet er ændret" in r.text
