@@ -167,3 +167,14 @@ def test_auto_setting_needs_pin_to_turn_on(jarvis):
     assert c.post("/api/settings", headers=h, json={"selfdev_auto": True}).status_code == 403
     assert c.post("/api/settings", headers=h, json={"selfdev_auto": True, "pin": "2468"}).status_code == 200
     assert "self_modify_safe" in jarvis.assistant.policy.standing_grants
+
+
+def test_sandbox_does_not_see_running_voice_server(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("JARVIS_VOICE_PORT", "47801")
+    root = _project(tmp_path)
+    (root / "tests" / "test_port.py").write_text(
+        "import os\n\ndef test_port():\n    assert os.environ['JARVIS_VOICE_PORT'] != '47801'\n", encoding="utf-8")
+    sd = SelfDev(tmp_path / "data", root)
+    pid = sd.propose("x", [{"path": "jarvis/hilsen.py", "find": '"hej"', "replace": '"hej hr."'}])["id"]
+    assert asyncio.run(sd.apply(pid))["ok"]

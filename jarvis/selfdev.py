@@ -56,6 +56,13 @@ def _sandbox_base() -> Path:
     return p
 
 
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def _force_rmtree(p: Path) -> None:
     """Slet en mappe, også skrivebeskyttede filer; prøv igen et par gange (Windows/antivirus kan holde filer kort)."""
     def _onerr(func, path, *_):
@@ -236,6 +243,7 @@ class SelfDev:
                 tgt.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, tgt)
         env = {**os.environ, "JARVIS_DATA_DIR": str(sb.parent / (sb.name + "-data")), "PYTHONDONTWRITEBYTECODE": "1"}
+        env["JARVIS_VOICE_PORT"] = str(_free_port())   # sandkassen må ikke se den kørende stemmeserver (27-11-2026)
         for k in list(env):  # sandkassen får ingen nøgler
             if k.endswith(("_API_KEY", "_TOKEN", "_PASSWORD")) or k in ("HA_URL", "CALENDAR_ICS_URL"):
                 env.pop(k)
