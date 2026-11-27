@@ -54,7 +54,7 @@ export class ParticleAvatar {
     this.mouth += (this.mouthTarget - this.mouth) * Math.min(1, dt * 18);
     if (this.state !== "speaking") this.mouthTarget *= 0.85;
     ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(2,6,12,0.35)"; ctx.fillRect(0, 0, w, h);
-    const S = Math.min(w, h) * 0.8, cx = w / 2, cy = h / 2;
+    const S = Math.min(w, h) * 0.78, cx = w / 2, cy = h * 0.46;
     const yaw = Math.sin(t * 0.35) * 0.18 + (this.state === "thinking" ? Math.sin(t * 1.3) * 0.08 : 0);
     const pitch = Math.sin(t * 0.27) * 0.06, breath = 1 + Math.sin(t * 1.2) * 0.008;
     const [r, g, b] = this.col.map(Math.round);

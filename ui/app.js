@@ -96,8 +96,43 @@ async function loadSystem() {
     const pin = s.kill_switch && s.pin_set ? prompt("PIN for at genaktivere") : null;
     await api("/api/security/kill", { method: "POST", body: JSON.stringify({ enabled: !s.kill_switch, pin }) }); loadSystem();
   };
+  const pend = $("pending"); pend.innerHTML = "";
+  if (!s.pending.length) pend.innerHTML = "<li><small>Ingen</small></li>";
+  for (const p of s.pending) {
+    const li = document.createElement("li"), span = document.createElement("span");
+    span.textContent = `${p.tool}: ${JSON.stringify(p.args)}`;
+    const b = document.createElement("button"); b.textContent = "Se";
+    b.onclick = () => askApproval(p); li.append(span, b); pend.append(li);
+  }
+  try {
+    const br = await api("/api/bridge/settings"), ob = await api("/api/bridge/outbox");
+    $("bridge").textContent = `Udbakke: ${ob.count} besked(er) venter på at blive sendt fra iPhonen. ` +
+      `Auto-svar til: ${br.auto_reply.join(", ") || "ingen"}. Stående tilladelse til at sende: ${br.send_message_granted ? "ja" : "nej"}.`;
+  } catch {}
   $("audit").innerHTML = "";
   for (const e of a.entries.reverse()) { const li = document.createElement("li"); li.textContent = `${new Date(e.ts * 1000).toLocaleTimeString("da-DK")} ${e.event} ${JSON.stringify(e.data)}`; $("audit").append(li); }
+}
+$("check").onclick = async () => {
+  const ul = $("checkres"); ul.innerHTML = "<li><small>Tester…</small></li>";
+  const res = await api("/api/check"); ul.innerHTML = "";
+  for (const r of res) { const li = document.createElement("li"); li.textContent = `${r.ok ? "✓" : "✕"} ${r.model}: ${r.detail}`; li.className = r.ok ? "ok" : "bad"; ul.append(li); }
+  if (!res.length) ul.innerHTML = "<li><small>Ingen modeller konfigureret.</small></li>";
+};
+$("autoreply").onclick = async () => {
+  const cur = (await api("/api/bridge/settings")).auto_reply.join(", ");
+  const list = prompt("Kontakter Jarvis må svare automatisk (adskil med komma). Tom = slå auto-svar fra.", cur);
+  if (list === null) return;
+  const pin = prompt("Din PIN"); if (!pin) return;
+  const names = list.split(",").map((x) => x.trim()).filter(Boolean);
+  try {
+    await api("/api/bridge/settings", { method: "POST", body: JSON.stringify({ auto_reply: names, pin }) });
+    await api("/api/security/grant", { method: "POST", body: JSON.stringify({ category: "send_message", enabled: names.length > 0, pin }) });
+    toast(names.length ? "Auto-svar slået til for: " + names.join(", ") : "Auto-svar slået fra."); loadSystem();
+  } catch (e) { toast("Fejl: " + e.message, "warning"); }
+};
+function toast(text, level = "info") {
+  const t = $("toast"); t.textContent = text; t.className = "toast " + level; t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), 8000);
 }
 $("setpin").onclick = async () => {
   const old = prompt("Nuværende PIN (tom hvis ingen)") || null, n = prompt("Ny PIN (mindst 4 cifre)");
@@ -109,7 +144,8 @@ $("setpin").onclick = async () => {
 // ---- live tilstand fra kernen ----
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${encodeURIComponent(token)}`);
-  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.kind === "state") { serverState = m.state; if (!voice.busy) showState(m.state); } };
+  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.kind === "state") { serverState = m.state; if (!voice.busy) showState(m.state); }
+    if (m.kind === "notification") toast(m.text, m.level); };
   ws.onclose = () => setTimeout(connect, 2000);
 }
 connect();

@@ -48,6 +48,20 @@ class KillIn(BaseModel):
     pin: str | None = None
 
 
+class IncomingIn(BaseModel):
+    sender: str = ""
+    text: str = ""
+
+
+class AskIn(BaseModel):
+    text: str
+
+
+class BridgeSettingsIn(BaseModel):
+    auto_reply: list[str]
+    pin: str | None = None
+
+
 class GrantIn(BaseModel):
     category: str
     enabled: bool
@@ -55,7 +69,7 @@ class GrantIn(BaseModel):
 
 
 def create_app(j: Jarvis) -> FastAPI:
-    app = FastAPI(title="Jarvis", version="0.1.0")
+    app = FastAPI(title="Jarvis", version="0.2.0")
     a = j.assistant
 
     def auth(authorization: str = Header(default="")) -> None:
@@ -101,13 +115,21 @@ def create_app(j: Jarvis) -> FastAPI:
 
     @app.post("/api/memory", dependencies=[Depends(auth)])
     def memory_add(body: MemoryIn):
-        return a.memory.remember(body.text, body.section, body.tags).__dict__
+        try:
+            return a.memory.remember(body.text, body.section, body.tags).__dict__
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e).strip("'"))
 
     @app.delete("/api/memory/{entry_id}", dependencies=[Depends(auth)])
     def memory_del(entry_id: str):
         ok = a.memory.forget(entry_id)
         a.audit.record("memory_forget", id=entry_id, ok=ok, via="api")
         return {"ok": ok}
+
+    @app.get("/api/check", dependencies=[Depends(auth)])
+    async def check():
+        """Tester hver konfigureret model med et lille kald, så Mads kan se om nøglerne virker."""
+        return await a.router.check()
 
     @app.get("/api/audit", dependencies=[Depends(auth)])
     def audit(n: int = 50):
@@ -148,6 +170,39 @@ def create_app(j: Jarvis) -> FastAPI:
         a.audit.record("permission_change", category=body.category, enabled=body.enabled)
         j.save_security()
         return {"standing_grants": sorted(a.policy.standing_grants)}
+
+    # ---------- iPhone-bro (Shortcuts) ----------
+    @app.post("/api/bridge/ask", dependencies=[Depends(auth)])
+    async def bridge_ask(body: AskIn):
+        r = await a.handle(body.text, "iphone")
+        return {"reply": r.text, "needs_approval": bool(r.approval), "outbox": len(j.bridge.outbox())}
+
+    @app.post("/api/bridge/imessage/incoming", dependencies=[Depends(auth)])
+    async def bridge_in(body: IncomingIn):
+        return await j.bridge.incoming(body.sender, body.text)
+
+    @app.get("/api/bridge/outbox", dependencies=[Depends(auth)])
+    def bridge_outbox():
+        items = j.bridge.outbox()
+        return {"count": len(items), "items": items}
+
+    @app.post("/api/bridge/outbox/{item_id}/sent", dependencies=[Depends(auth)])
+    def bridge_sent(item_id: str):
+        return {"ok": j.bridge.mark_sent(item_id)}
+
+    @app.get("/api/bridge/settings", dependencies=[Depends(auth)])
+    def bridge_settings():
+        return {"auto_reply": sorted(j.bridge.auto_reply),
+                "send_message_granted": "send_message" in a.policy.standing_grants}
+
+    @app.post("/api/bridge/settings", dependencies=[Depends(auth)])
+    def bridge_settings_set(body: BridgeSettingsIn):
+        if a.pin.digest is None or not a.pin.verify(body.pin):
+            raise HTTPException(403, "Ændring af auto-svar kræver PIN (sæt en PIN først)")
+        j.bridge.auto_reply = {c.strip() for c in body.auto_reply if c.strip()}
+        j.bridge.save_settings()
+        a.audit.record("permission_change", auto_reply=sorted(j.bridge.auto_reply))
+        return {"auto_reply": sorted(j.bridge.auto_reply)}
 
     @app.websocket("/ws")
     async def ws(sock: WebSocket):

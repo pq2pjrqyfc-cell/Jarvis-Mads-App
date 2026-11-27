@@ -8,6 +8,9 @@ Kerne, konfiguration, logging, sikkerhedslag (policy/PIN/audit/nødstop/injectio
 Markdown-hukommelse, model-router med budget og fallback, providers, orkestrator med værktøjer
 og godkendelser, API, web-UI med partikel-avatar, browser-tale, Home Assistant. 27 tests.
 
+## Fase 1.5 – v0.2 ✅
+Test af v0.1 (10 fejl rettet), iPhone/iMessage-bro, secrets.env, selvtest og selvreparation af modelnavne, danske guides. 42 tests.
+
 ## Fase 2 – Stemme og baggrundsarbejde
 - Lokal wake word "Jarvis" med openWakeWord / livekit-wakeword (træn custom model på syntetisk tale).
 - Lokal dansk STT: faster-whisper med CoRal/Røst-model (dansk ASR); cloud-STT som fallback.

@@ -4,6 +4,6 @@ __pycache__/
 .env
 data/
 config/jarvis.yaml
-config/secrets*
+config/secrets.env
 *.log
 .pytest_cache/

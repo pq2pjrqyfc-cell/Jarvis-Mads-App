@@ -42,7 +42,14 @@
     <div class="row">
       <button id="kill" class="danger">Nødstop</button>
       <button id="setpin">Sæt PIN</button>
+      <button id="check">Test modeller</button>
     </div>
+    <ul id="checkres" class="list small"></ul>
+    <h3>Venter på godkendelse</h3>
+    <ul id="pending" class="list small"></ul>
+    <h3>iPhone-beskeder</h3>
+    <div id="bridge" class="small"></div>
+    <div class="row"><button id="autoreply">Auto-svar…</button></div>
     <h3>Audit-log</h3>
     <ul id="audit" class="list small"></ul>
   </section>
@@ -54,6 +61,7 @@
   <div class="row"><button id="approve-yes">Godkend</button><button id="approve-no" class="ghost">Afvis</button></div>
 </div>
 
+<div id="toast" class="toast" hidden></div>
 <script type="module" src="/ui/app.js"></script>
 </body>
 </html>

@@ -114,6 +114,23 @@ class ModelRouter:
         offline = [m for m in avail if m.provider == "offline"]
         return primary + lower + degraded + offline
 
+    async def check(self) -> list[dict]:
+        out = []
+        for m in self.models:
+            prov = self.providers.get(m.provider)
+            if not prov or m.provider == "offline":
+                continue
+            if not prov.available():
+                out.append({"model": m.id, "ok": False, "detail": "ingen nøgle / ikke startet"})
+                continue
+            try:
+                c = await prov.complete("Svar kun med ordet OK.", [{"role": "user", "content": "test"}], m.model, 64)
+                self.ledger.add(m.id, "check", m.cost(c.tokens_in, c.tokens_out), c.tokens_in, c.tokens_out)
+                out.append({"model": m.id, "ok": True, "detail": c.text.strip()[:40]})
+            except Exception as e:
+                out.append({"model": m.id, "ok": False, "detail": str(e)[:120]})
+        return out
+
     async def complete(self, system: str, messages: list[dict], task: TaskProfile,
                        override: str | None = None, max_tokens: int = 800) -> Completion:
         errors = []

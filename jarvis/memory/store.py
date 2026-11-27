@@ -197,6 +197,16 @@ class MemoryStore:
                 lines.append(f"[{e.section}] {e.text}")
         return "\n".join(lines)
 
+    def log_conversation(self, who: str, text: str, device: str = "") -> None:
+        """Episodisk log: én Markdown-fil pr. dag i conversations/. Indgår ikke i prompten."""
+        d = self.root / "conversations"
+        d.mkdir(exist_ok=True)
+        now = dt.datetime.now()
+        f = d / f"{now:%Y-%m-%d}.md"
+        head = "" if f.exists() else f"# Samtaler {now:%Y-%m-%d}\n\n"
+        with self._lock, f.open("a", encoding="utf-8") as fh:
+            fh.write(f"{head}**{now:%H:%M} {who}**{f' ({device})' if device else ''}: {text.strip()}\n\n")
+
     def history(self) -> list[str]:
         return sorted(p.name for p in self.history_dir.iterdir())
 

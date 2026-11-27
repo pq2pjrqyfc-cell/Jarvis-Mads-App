@@ -11,10 +11,11 @@ budget:
   approval_over_usd: 0.25   # enkeltopgaver over dette beløb kræver godkendelse
 
 models:
-  # Rækkefølgen inden for et niveau er fallback-rækkefølgen.
+  # Modelnavne skifter ofte. Hvis et navn er udgået, finder Jarvis selv afløseren i samme familie.
+  # Priser (USD pr. million tokens) er vejledende og bruges til budgettet; tjek udbyderens prisside.
   - {id: "local/llama3.2",          provider: "ollama",    model: "llama3.2",           tier: 0, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat]}
-  - {id: "gemini/flash",            provider: "gemini",    model: "gemini-2.5-flash",   tier: 1, in_per_mtok: 0.30, out_per_mtok: 2.50, caps: [chat, vision, long_context]}
-  - {id: "openai/mini",             provider: "openai",    model: "gpt-4.1-mini",       tier: 1, in_per_mtok: 0.40, out_per_mtok: 1.60, caps: [chat, vision, tools]}
+  - {id: "gemini/flash",            provider: "gemini",    model: "gemini-flash-latest", tier: 1, in_per_mtok: 0.30, out_per_mtok: 2.50, caps: [chat, vision, long_context]}
+  - {id: "openai/mini",             provider: "openai",    model: "gpt-5-mini",         tier: 1, in_per_mtok: 0.25, out_per_mtok: 2.00, caps: [chat, vision, tools]}
   - {id: "anthropic/haiku",         provider: "anthropic", model: "claude-haiku-5-5",   tier: 1, in_per_mtok: 1.00, out_per_mtok: 5.00, caps: [chat, vision, tools]}
   - {id: "anthropic/sonnet",        provider: "anthropic", model: "claude-sonnet-5-5",  tier: 2, in_per_mtok: 3.00, out_per_mtok: 15.0, caps: [chat, vision, tools, code, long_context]}
   - {id: "offline/echo",            provider: "offline",   model: "offline",            tier: 0, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat]}

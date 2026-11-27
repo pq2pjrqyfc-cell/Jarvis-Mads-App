@@ -1,0 +1,31 @@
+# Ændringslog
+
+## v0.2 – 2026-11-27
+### Rettede fejl (fundet ved test af v0.1)
+1. **Sikkerhed:** Nødstop stoppede ikke lokale kommandoer ("husk …" virkede stadig). Nu blokerer nødstop alt.
+2. **Sikkerhed:** Godkendelser udløb aldrig. Nu udløber de efter 15 minutter.
+3. Tom besked blev sendt til AI-modellen (spild af penge). Afvises nu lokalt.
+4. Ubegrænset beskedlængde kunne give dyre kald. Grænse på 8.000 tegn.
+5. "husk at" uden indhold gemte ordet "at" i hukommelsen.
+6. Automatisk læring gemte hele spørgsmål ("Mads bor i Aarhus, kan du huske det…"). Nu kun selve faktummet.
+7. Ugyldig hukommelsessektion eller tom tekst via API gav serverfejl 500. Nu 400 med forklaring.
+8. Ollama blev kun opdaget ved opstart. Nu tjekkes hvert 30. sekund.
+9. WebSocket virkede ikke uden ekstra pakke (`uvicorn[standard]` mangler). Rettet i afhængighederne.
+10. `start_jarvis.bat` kunne efterlade en halv installation, og `.venv` i OneDrive ville synkronisere tusindvis af filer. Nu ligger den i `%LOCALAPPDATA%\Jarvis` og tjekker for Python.
+
+### Forbedringer
+- iPhone-bro til iMessage via Genveje: triage af indgående beskeder, svarforslag med godkendelse, udbakke, auto-svar til udvalgte kontakter (kræver PIN), "Spørg Jarvis" via Siri.
+- `config/secrets.env` til nøgler (nemmere end miljøvariabler, aldrig i git).
+- Selvtest af modeller: `test_noegler.bat`, `python -m jarvis --check` og knap i UI'et.
+- Forståelige fejlbeskeder fra udbydere (ugyldig nøgle, kvote, ukendt model).
+- Selvreparation: udgået modelnavn (404) → Jarvis finder nyeste model i samme familie og husker den.
+- Opdaterede standardmodeller (`gemini-flash-latest`, `gpt-5-mini`, Claude 5.5-familien).
+- Samtalelog som Markdown pr. dag (episodisk hukommelse).
+- Budgetadvarsel ved 80 % forbrug, vist som notifikation.
+- UI: notifikationer, liste over ventende godkendelser, iPhone-status, modeltest.
+- `--host 0.0.0.0` viser adresse og token til telefon og genveje.
+- Trin-for-trin guides på dansk.
+- 42 automatiske tests (før 27).
+
+## v0.1 – 2026-11-27
+Fundament: kerne, sikkerhedslag, Markdown-hukommelse, model-router, partikel-avatar, browser-tale, Home Assistant.

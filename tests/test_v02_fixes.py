@@ -1,0 +1,90 @@
+"""Regressionstests for fejl fundet i test af v0.1."""
+import os
+
+from fastapi.testclient import TestClient
+
+from jarvis.config import load_secrets_file
+from jarvis.server.app import create_app
+
+
+async def test_empty_and_too_long_input_never_reach_model(jarvis, providers):
+    a = jarvis.assistant
+    assert "hørte" in (await a.handle("   ")).text
+    assert "for lang" in (await a.handle("x" * 9000)).text
+    assert not providers["cheap"].calls
+
+
+async def test_kill_switch_blocks_local_commands_too(jarvis):
+    a = jarvis.assistant
+    a.policy.kill_switch = True
+    r = await a.handle("husk at min kode er 1234")
+    assert r.model == "blocked" and not a.memory.search("kode")
+
+
+async def test_husk_parsing(jarvis):
+    a = jarvis.assistant
+    assert "Hvad skal" in (await a.handle("husk at")).text
+    assert not a.memory.all()
+    await a.handle("Husk: tandlæge tirsdag kl 9")
+    assert a.memory.search("tandlæge")
+
+
+async def test_auto_learn_stops_before_question(jarvis, providers):
+    await jarvis.assistant.handle("Jeg bor i Aarhus, kan du huske det til senere?")
+    texts = [e.text for e in jarvis.assistant.memory.all()]
+    assert texts == ["Mads bor i Aarhus"]
+
+
+async def test_pending_approvals_expire(jarvis, providers):
+    import jarvis.core.assistant as mod
+    a = jarvis.assistant
+    providers["cheap"].script = ['<tool>{"name": "imessage_send", "args": {"to": "Anna", "text": "hej"}}</tool>']
+    r = await a.handle("Skriv til Anna at jeg kommer")
+    a.pending[r.approval["id"]].created -= mod.APPROVAL_TTL_S + 1
+    assert "findes ikke" in (await a.resolve_approval(r.approval["id"], True)).text
+
+
+async def test_conversation_log_written(jarvis):
+    await jarvis.assistant.handle("status")
+    logs = list((jarvis.cfg.data_dir / "memory" / "conversations").glob("*.md"))
+    assert logs and "status" in logs[0].read_text()
+
+
+def test_memory_api_bad_input_is_400(jarvis):
+    c = TestClient(create_app(jarvis))
+    h = {"Authorization": f"Bearer {jarvis.token}"}
+    assert c.post("/api/memory", json={"text": "x", "section": "Findes ikke"}, headers=h).status_code == 400
+    assert c.post("/api/memory", json={"text": " ", "section": "Preferences"}, headers=h).status_code == 400
+
+
+def test_secrets_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_TEST_KEY", raising=False)
+    monkeypatch.setenv("JARVIS_TEST_EXISTING", "fra-miljø")
+    f = tmp_path / "secrets.env"
+    f.write_text("# kommentar\nJARVIS_TEST_KEY = abc \nJARVIS_TEST_EXISTING=fra-fil\nTOM=\n", encoding="utf-8")
+    assert load_secrets_file(f) == ["JARVIS_TEST_KEY"]
+    assert os.environ["JARVIS_TEST_KEY"] == "abc" and os.environ["JARVIS_TEST_EXISTING"] == "fra-miljø"
+    monkeypatch.delenv("JARVIS_TEST_KEY")
+
+
+async def test_model_rename_autodiscovery(monkeypatch):
+    from jarvis.models import providers as P
+
+    class Fake(P._Resolving):
+        name = "gemini"
+        seen = []
+
+        async def _complete(self, system, messages, model, max_tokens=800):
+            self.seen.append(model)
+            if model == "old-flash":
+                raise P.ProviderError("gemini 404: modellen findes ikke")
+            return P.Completion("ok", 1, 1)
+
+    async def disc(name, model):
+        return "gemini-9-flash"
+
+    monkeypatch.setattr(P, "_discover", disc)
+    f = Fake()
+    assert (await f.complete("s", [{"role": "user", "content": "x"}], "old-flash")).text == "ok"
+    await f.complete("s", [{"role": "user", "content": "x"}], "old-flash")
+    assert f.seen == ["old-flash", "gemini-9-flash", "gemini-9-flash"]

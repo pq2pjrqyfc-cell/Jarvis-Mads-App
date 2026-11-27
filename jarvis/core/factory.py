@@ -16,6 +16,7 @@ from ..security.audit import AuditLog
 from ..security.policy import PinVerifier, Policy
 from ..tools import builtin, home_assistant
 from ..tools.registry import ToolRegistry
+from ..bridge.messages import MessageBridge
 from .assistant import Assistant
 
 
@@ -26,6 +27,7 @@ class Jarvis:
     bus: EventBus
     token: str
     security_file: Path
+    bridge: MessageBridge | None = None
 
     def save_security(self) -> None:
         a = self.assistant
@@ -59,4 +61,5 @@ def build(cfg: Config, providers=None) -> Jarvis:
     home_assistant.register(tools)
     bus = EventBus()
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
-    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file)
+    bridge = MessageBridge(dd, assistant)
+    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge)

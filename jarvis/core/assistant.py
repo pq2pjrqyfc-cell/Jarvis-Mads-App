@@ -30,6 +30,8 @@ from ..tools.registry import ToolRegistry
 log = logging.getLogger("jarvis.core")
 _TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
 MAX_TOOL_STEPS = 4
+MAX_INPUT_CHARS = 8000
+APPROVAL_TTL_S = 15 * 60
 
 
 @dataclass
@@ -63,9 +65,12 @@ class Assistant:
     def _local_command(self, text: str) -> Reply | None:
         t = text.strip()
         low = t.lower()
-        m = re.match(r"^(jarvis[,\s]+)?(husk|remember)( at| that)?[:\s]+(.+)$", t, re.I | re.S)
+        m = re.match(r"^(?:jarvis[,\s]+)?(?:husk|remember)(?:\s+at|\s+that)?(?:[:\s]+(.*))?$", t, re.I | re.S)
         if m:
-            e = self.memory.remember(m.group(4), _guess_section(m.group(4)))
+            content = (m.group(1) or "").strip()
+            if not content:
+                return Reply("Hvad skal jeg huske, hr.?")
+            e = self.memory.remember(content, _guess_section(content))
             self.audit.record("memory_write", id=e.id, section=e.section)
             return Reply(f"Noteret, hr. Gemt under {e.section}.")
         m = re.match(r"^(jarvis[,\s]+)?(hvad husker du om|what do you remember about)\s+(.+?)\??$", t, re.I)
@@ -88,15 +93,28 @@ class Assistant:
 
     # ---------- hovedindgang ----------
     async def handle(self, text: str, device: str = "web", model_override: str | None = None) -> Reply:
+        text = (text or "").strip()
+        if not text:
+            return Reply("Jeg hørte ikke noget, hr.")
+        if len(text) > MAX_INPUT_CHARS:
+            return Reply(f"Beskeden er for lang ({len(text)} tegn). Maks er {MAX_INPUT_CHARS}. "
+                         "Del den op, eller giv mig en fil i stedet.")
         self.audit.record("user_message", device=device, chars=len(text))
+        if self.policy.kill_switch:  # nødstop gælder ALT, også lokale kommandoer
+            self.audit.record("blocked_by_kill_switch", device=device)
+            return Reply("Jarvis er sat på nødstop. Genaktivér under System med din PIN.", model="blocked")
         self.bus.set_state(AvatarState.THINKING)
+        self._expire_pending()
         try:
-            local = self._local_command(text)
-            if local:
-                self._push(text, local.text)
-                return local
-            reply = await self._model_turn(text, model_override)
-            self._auto_learn(text)
+            self.memory.log_conversation(self.cfg.owner, text, device)
+            reply = self._local_command(text)
+            if reply:
+                self._push(text, reply.text)
+            else:
+                reply = await self._model_turn(text, model_override)
+                self._auto_learn(text)
+                self._budget_alert()
+            self.memory.log_conversation("Jarvis", reply.text)
             return reply
         except Exception as e:  # Q18: aldrig crash, rapportér pænt
             log.exception("Fejl i handle")
@@ -160,6 +178,7 @@ class Assistant:
             return {"error": f"{type(e).__name__}: {e}"}
 
     async def resolve_approval(self, approval_id: str, approve: bool, pin: str | None = None) -> Reply:
+        self._expire_pending()
         p = self.pending.get(approval_id)
         if not p:
             return Reply("Den anmodning findes ikke længere.")
@@ -177,6 +196,20 @@ class Assistant:
         self.bus.set_state(AvatarState.STANDBY)
         return Reply(f"Udført: {p.tool}. Resultat: {json.dumps(out, ensure_ascii=False, default=str)[:500]}")
 
+    def _budget_alert(self) -> None:
+        b = self.router.budget_status()
+        if b["near_budget"] and getattr(self, "_alerted", None) != time.strftime("%Y-%m-%d"):
+            self._alerted = time.strftime("%Y-%m-%d")
+            self.bus.publish("notification", level="warning",
+                             text=f"Forbruget nærmer sig budgettet: ${b['today']:.2f} i dag, ${b['month']:.2f} denne måned.")
+            self.audit.record("budget_alert", today=b["today"], month=b["month"])
+
+    def _expire_pending(self) -> None:
+        now = time.time()
+        for pid in [k for k, p in self.pending.items() if now - p.created > APPROVAL_TTL_S]:
+            p = self.pending.pop(pid)
+            self.audit.record("approval_expired", id=pid, tool=p.tool)
+
     # ---------- hjælpere ----------
     def _push(self, user: str, assistant: str) -> None:
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
@@ -186,7 +219,8 @@ class Assistant:
         """Gemmer tydelige selvudsagn, fx 'jeg foretrækker ...', 'jeg hedder ...'."""
         m = re.search(r"\bjeg (hedder|bor i|arbejder (?:som|hos|med)|foretrækker|kan (?:godt )?lide|kan ikke lide|hader)\s+([^.!?\n]{2,120})", text, re.I)
         if m:
-            fact = f"{self.cfg.owner} {m.group(1)} {m.group(2).strip()}"
+            obj = re.split(r",\s*(?:kan|vil|husk|og husk|så|men)\b", m.group(2), maxsplit=1, flags=re.I)[0].strip()
+            fact = f"{self.cfg.owner} {m.group(1)} {obj}"
             sec = "Preferences" if re.match(r"foretr|kan|hader", m.group(1), re.I) else "User Profile"
             self.memory.remember(fact, sec, ["auto"])
 

@@ -3,7 +3,7 @@
 Personligt AI-assistentsystem for Mads. Rolig, dansktalende, med hukommelse, sikkerhedslag,
 økonomisk model-routing og en holografisk partikel-avatar bygget fra Mads' eget referencebillede.
 
-**Status: v0.1 (fundament).** Se [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) for faser.
+**Status: v0.2.** Ny bruger? Start med [docs/GUIDE_OPSAETNING.md](docs/GUIDE_OPSAETNING.md). Se [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) for faser.
 
 ## Hvad virker nu (testet)
 - Web-UI (PC, telefon, tablet) med animeret partikel-avatar og 7 tilstande (standby, lytter, tænker, taler, arbejder, godkendelse, fejl)
@@ -13,6 +13,8 @@ Personligt AI-assistentsystem for Mads. Rolig, dansktalende, med hukommelse, sik
 - Providers: Ollama (lokal), OpenAI, Anthropic, Google Gemini (kræver API-nøgler)
 - Sikkerhedslag uafhængigt af AI'en: grøn/gul/rød, PIN til røde handlinger, nødstop, hash-kædet audit-log
 - Smart home via Home Assistant (når `HA_URL` og `HA_TOKEN` er sat)
+- iPhone-bro: iMessage-triage, svarforslag med godkendelse, udbakke og "Hey Siri, spørg Jarvis" via Genveje ([guide](docs/GUIDE_IPHONE_BESKEDER.md))
+- Selvtest af API-nøgler (`test_noegler.bat` eller System → Test modeller) og automatisk afløser, hvis et modelnavn er udgået
 
 ## Kom i gang (Windows)
 ```powershell
@@ -24,12 +26,7 @@ python -m jarvis            # åbner browseren automatisk
 ```
 Eller dobbeltklik `start_jarvis.bat`.
 
-Tilføj mindst én AI-model (ellers kører Jarvis i offline-tilstand):
-```powershell
-setx GEMINI_API_KEY "..."      # billigst til hverdagschat
-setx ANTHROPIC_API_KEY "..."   # stærkere opgaver
-# eller gratis/lokalt: installer Ollama og kør `ollama pull llama3.2`
-```
+Tilføj mindst én AI-nøgle i `config/secrets.env` (kopi af `config/secrets.example.env`), ellers kører Jarvis i offline-tilstand.
 Et almindeligt ChatGPT/Claude/Gemini-abonnement giver **ikke** API-adgang; nøgler oprettes i
 udbydernes developer-konsoller og afregnes efter forbrug.
 
@@ -44,6 +41,9 @@ pytest
 ## Dokumentation
 | Dokument | Indhold |
 |---|---|
+| [GUIDE_OPSAETNING](docs/GUIDE_OPSAETNING.md) | Trin-for-trin opsætning på dansk |
+| [GUIDE_IPHONE_BESKEDER](docs/GUIDE_IPHONE_BESKEDER.md) | iMessage via iPhone-genveje |
+| [CHANGELOG](CHANGELOG.md) | Ændringer pr. version |
 | [PROJECT_DEFINITION](docs/PROJECT_DEFINITION.md) | Mads' krav Q1–Q20 (autoritativ) |
 | [PROJECT_BLUEPRINT](docs/PROJECT_BLUEPRINT.md) | Samlet arkitektur, komponenter, dataflow |
 | [DEVELOPMENT_PLAN](docs/DEVELOPMENT_PLAN.md) | Faser og checkpoints |

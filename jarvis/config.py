@@ -52,7 +52,28 @@ class Config:
         return val or None
 
 
+SECRETS_FILE = ROOT / "config" / "secrets.env"
+
+
+def load_secrets_file(path: Path = SECRETS_FILE) -> list[str]:
+    """Indlæser KEY=VALUE fra config/secrets.env (gitignoreret). Miljøvariabler har forrang."""
+    loaded = []
+    if not path.exists():
+        return loaded
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if k and v and not os.environ.get(k):
+            os.environ[k] = v
+            loaded.append(k)
+    return loaded
+
+
 def load_config(path: Path | None = None, data_dir: Path | None = None) -> Config:
+    load_secrets_file()
     path = path or (DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else EXAMPLE_CONFIG)
     raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     dd = Path(data_dir or os.environ.get("JARVIS_DATA_DIR") or raw.get("data_dir", "data"))
