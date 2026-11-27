@@ -8,6 +8,21 @@ export class Voice {
     this.local = false;  // sand når PC'ens Whisper er klar (så sendes ingen lyd til Google)
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.supported = !!SR; this.SR = SR; this.wake = false; this.busy = false; this.followUntil = 0;
+    // Ekko-værn: mens Jarvis taler (og 0,8 sek. efter, pga. rumklang) lytter vi ikke, og tekst der ligner
+    // det Jarvis selv lige har sagt, bliver smidt væk. Så tror den ikke, at dens egen stemme er dig.
+    this.speaking = false; this.quietUntil = 0; this.lastSaid = ""; this.lastSaidAt = 0;
+  }
+  _quiet() { return this.speaking || Date.now() < this.quietUntil; }
+  _startSpeaking(text) { this.speaking = true; this.lastSaid = text || ""; this.lastSaidAt = Date.now(); this.wr?.abort?.(); }
+  _stopSpeaking() { this.speaking = false; this.quietUntil = Date.now() + 800; this.lastSaidAt = Date.now(); }
+  // true hvis det hørte mest består af ord, Jarvis selv lige har sagt (ekko fra højttaleren)
+  isEcho(heard) {
+    if (!this.lastSaid || Date.now() - this.lastSaidAt > 15000) return false;
+    const norm = (t) => t.toLowerCase().replace(/[^a-zæøå0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 1);
+    const said = new Set(norm(this.lastSaid)), h = norm(heard);
+    if (!h.length) return false;
+    const hit = h.filter((w) => said.has(w)).length;
+    return hit / h.length >= 0.6 && hit >= Math.min(2, h.length);
   }
   _rec(continuous) {
     const r = new this.SR(); r.lang = "da-DK"; r.continuous = continuous; r.interimResults = false; return r;
@@ -15,7 +30,7 @@ export class Voice {
   async _meter() {
     if (this.analyser) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const ac = new AudioContext(), src = ac.createMediaStreamSource(stream);
       this.analyser = ac.createAnalyser(); this.analyser.fftSize = 512; src.connect(this.analyser);
       const buf = new Uint8Array(this.analyser.fftSize);
@@ -43,15 +58,19 @@ export class Voice {
     let noise = 0.01; for (let i = 0; i < 5; i++) { noise = Math.max(noise * 0.8, this._level()); await new Promise((r) => setTimeout(r, 20)); }
     const th = Math.max(0.02, noise * 2.5);
     if (waitForSpeech) {
-      while (this.wake && !this.busy && this._level() < th) { this.onLevel(this._level() * 4); await new Promise((r) => setTimeout(r, 50)); }
-      if (!this.wake || this.busy) return null;
+      while (this.wake && (this.busy || this._quiet() || this._level() < th)) {
+        this.onLevel(this._quiet() ? 0 : this._level() * 4); await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!this.wake) return null;
     }
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), parts = [];
     rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
     const done = new Promise((r) => (rec.onstop = r));
     rec.start(200);
     const t0 = Date.now(); let last = Date.now(), spoke = !waitForSpeech ? false : true;
+    let echo = false;
     while (Date.now() - t0 < 10000) {
+      if (waitForSpeech && this.speaking) { echo = true; break; }   // Jarvis begyndte at tale: kassér optagelsen
       const l = this._level(); this.onLevel(Math.min(1, l * 4));
       if (l > th) { last = Date.now(); spoke = true; }
       if (spoke && Date.now() - last > 800) break;
@@ -59,7 +78,7 @@ export class Voice {
       await new Promise((r) => setTimeout(r, 50));
     }
     rec.stop(); await done; this.onLevel(0);
-    if (!spoke) return null;
+    if (!spoke || echo) return null;
     return new Blob(parts, { type: rec.mimeType || "audio/webm" });
   }
   async _localPTT() {
@@ -76,7 +95,9 @@ export class Voice {
       let blob = null;
       try { blob = await this._utterance({ waitForSpeech: true }); } catch { await new Promise((r) => setTimeout(r, 1000)); }
       if (!blob || !this.wake) continue;
+      if (this._quiet()) continue;
       const r = await this.stt(blob).catch(() => null), t = (r?.text || "").trim();
+      if (!t || this._quiet() || this.isEcho(t)) continue;              // Jarvis' egen stemme -> ignorér
       const m = t.match(/^(.*?\b)?(jarvis|javis|jarvi|djarvis)\b[,.!\s]*(.*)$/i);
       const following = Date.now() < this.followUntil;          // samtalen fortsætter uden wake word (Q5)
       if (m || (following && t)) {
@@ -105,6 +126,7 @@ export class Voice {
     const r = this._rec(true); this.wr = r;
     r.onresult = (e) => {
       const t = e.results[e.results.length - 1][0].transcript.trim();
+      if (this._quiet() || this.isEcho(t)) return;                     // Jarvis' egen stemme -> ignorér
       const m = t.match(/^(.*?\b)?(jarvis|javis|jarvi)\b[,.\s]*(.*)$/i);
       const following = Date.now() < this.followUntil; // samtalen fortsætter uden wake word (Q5)
       if (m || following) {
@@ -113,11 +135,12 @@ export class Voice {
         this.followUntil = Date.now() + 20000;
       }
     };
-    r.onend = () => setTimeout(() => this._listenWake(), 300);
+    r.onend = () => { const again = () => (this._quiet() ? setTimeout(again, 300) : this._listenWake()); setTimeout(again, 300); };
     try { r.start(); } catch {}
   }
   // Foretræk lokal Piper-stemme (via kernen). Mundbevægelse styres af lydens faktiske styrke.
   async speak(text) {
+    this._startSpeaking(text);
     if (this.tts) {
       try {
         const buf = await this.tts(text);
@@ -160,11 +183,11 @@ export class Voice {
       if (v) { this.onViseme ? this.onViseme(v) : this.onMouth(v.open, v.wide - v.round); }
       requestAnimationFrame(loop);
     };
-    src.onended = () => { playing = false; this.busy = false; this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    src.onended = () => { playing = false; this.busy = false; this._stopSpeaking(); this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
     src.start(t0); loop();
   }
   _speakBrowser(text) {
-    if (!("speechSynthesis" in window)) return;
+    if (!("speechSynthesis" in window)) { this._stopSpeaking(); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, ""));
     const voices = speechSynthesis.getVoices();
@@ -182,7 +205,8 @@ export class Voice {
         const w = words[k++]; say(w); timer = setTimeout(step, (w.length * 70 + 90) / u.rate); };
       timer = setTimeout(step, 250);
     };
-    u.onend = () => { clearTimeout(timer); this.busy = false; this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    u.onerror = () => this._stopSpeaking();
+    u.onend = () => { clearTimeout(timer); this.busy = false; this._stopSpeaking(); this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
     speechSynthesis.speak(u);
   }
 }

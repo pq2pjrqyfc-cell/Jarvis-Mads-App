@@ -35,3 +35,8 @@ def test_router_pauses_model_that_requires_payment():
     import inspect
     src = inspect.getsource(ModelRouter.complete)
     assert "402" in src and "_cooldown" in src
+
+
+def test_voice_ignores_its_own_speech():
+    js = (Path(__file__).resolve().parents[1] / "ui" / "voice.js").read_text(encoding="utf-8")
+    assert "isEcho" in js and "_quiet()" in js and "_startSpeaking(text)" in js and "this._stopSpeaking()" in js
