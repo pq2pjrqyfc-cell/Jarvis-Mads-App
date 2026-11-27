@@ -100,3 +100,23 @@ def test_choose_port_skips_blocked_and_remembers(tmp_path):
     assert p and p != busy and memo.read_text(encoding="utf-8") == str(p)
     assert choose_port("127.0.0.1", None, memo) == p
     blocker.close()
+
+
+def test_tailscale_url(monkeypatch):
+    import json
+    import subprocess
+    from jarvis import __main__ as m
+    monkeypatch.setattr(m, "_tailscale_exe", lambda: "tailscale")
+
+    class R:
+        def __init__(self, out): self.stdout = out
+
+    def fake_run(cmd, **kw):
+        if "serve" in cmd:
+            return R('{"Web":{"mads.x.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47800"}}}}}')
+        return R(json.dumps({"Self": {"DNSName": "mads.x.ts.net."}}))
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert m.tailscale_url(47800) == "https://mads.x.ts.net"
+    assert m.tailscale_url(8765) is None
+    monkeypatch.setattr(m, "_tailscale_exe", lambda: None)
+    assert m.tailscale_url(47800) is None

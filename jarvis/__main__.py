@@ -31,6 +31,9 @@ def main() -> None:
         return
     url = f"http://127.0.0.1:{args.port}/?token={j.token}"
     print(f"\n  Jarvis kører. Åbn på denne PC: {url}")
+    ts = tailscale_url(args.port)
+    if ts:
+        print(f"  Fra telefon/iPad (Tailscale):  {ts}/?token={j.token}")
     if args.host == "0.0.0.0":
         ip = lan_ip()
         print(f"  Fra telefon/iPad på samme Wi-Fi: http://{ip}:{args.port}/?token={j.token}")
@@ -41,6 +44,35 @@ def main() -> None:
     if not args.no_browser:
         webbrowser.open(url)
     uvicorn.run(create_app(j), host=args.host, port=args.port, log_level="warning")
+
+
+def _tailscale_exe() -> str | None:
+    import os
+    import shutil
+    exe = shutil.which("tailscale")
+    win = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tailscale", "tailscale.exe")
+    return exe or (win if os.path.exists(win) else None)
+
+
+def tailscale_url(port: int) -> str | None:
+    """Hvis `tailscale serve` peger på Jarvis' port, returnér den sikre https-adresse."""
+    import json
+    import subprocess
+    exe = _tailscale_exe()
+    if not exe:
+        return None
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        st = json.loads(subprocess.run([exe, "status", "--json"], capture_output=True, text=True,
+                                       timeout=4, creationflags=flags).stdout or "{}")
+        serve = subprocess.run([exe, "serve", "status", "--json"], capture_output=True, text=True,
+                               timeout=4, creationflags=flags).stdout or ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    dns = ((st.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    if dns and f":{port}" in serve:
+        return f"https://{dns}"
+    return None
 
 
 PORT_CANDIDATES = [8765, 47800, 51234, 18765, 28765, 38765, 5080, 7070]
