@@ -266,10 +266,14 @@ class GeminiProvider(_Resolving):
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": Config.secret("GEMINI_API_KEY") or ""},
                 json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
-                      "generationConfig": {"maxOutputTokens": max_tokens}})
+                      # Gemini "tænker" først og bruger af samme kvote; for lidt plads gav tomme svar
+                      "generationConfig": {"maxOutputTokens": max(max_tokens, 2048)}})
         if r.status_code != 200:
             raise _err("gemini", r)
         d = r.json()
+        if not d.get("candidates"):
+            fb = (d.get("promptFeedback") or {}).get("blockReason")
+            raise ProviderError(f"gemini: intet svar ({fb or 'ingen kandidater'})")
         cands = d.get("candidates") or [{}]
         text = "".join(p.get("text", "") for p in (cands[0].get("content") or {}).get("parts", []))
         u = d.get("usageMetadata", {})

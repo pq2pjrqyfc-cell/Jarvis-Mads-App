@@ -176,7 +176,7 @@ export class ParticleAvatar {
     if (!real && !this.synth) for (const k2 in this.visT) this.visT[k2] *= 0.75;
     // koartikulation: hurtig ind i en stilling, blødere ud; lukning (m/b/p) går ekstra hurtigt
     for (const k2 in this.vis) {
-      const up = this.visT[k2] > this.vis[k2], rate = k2 === "closed" ? 40 : up ? 30 : 16;
+      const up = this.visT[k2] > this.vis[k2], rate = k2 === "closed" ? 60 : up ? 45 : 28;  // hurtigere -> munden følger lyden tættere
       this.vis[k2] += (this.visT[k2] - this.vis[k2]) * Math.min(1, dt * rate);
     }
     const V = this.vis;

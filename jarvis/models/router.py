@@ -30,13 +30,17 @@ class TaskProfile:
 
 _COMPLEX = re.compile(r"analys|strateg|sammenlign|vurder|beslut|arkitektur|plan for|grundig|detaljeret|explain in depth|compare", re.I)
 _CODE = re.compile(r"\b(kode|code|python|javascript|funktion|bug|fejl i koden|script|regex|sql|kodning|koden|egen kode|selvudvikling|kernekode)\b", re.I)
+# ønsker om at Jarvis ændrer sig selv (udseende, mund, stemme ...) -> kodeopgave med selvudviklingsværktøjer
+_SELF = re.compile(r"(\b(din|dit|dine|jeres)\s+(mund|læber|ansigt|stemme|avatar|prikker|udseende|kode|funktion\w*)\b"
+                   r"|læbesynk|lip.?sync|synkronis|(ret|rette|fikse|fixe|forbedre) (dig|det|det her|de her ting|dem) selv|forbedr (dig|det)( selv)?"
+                   r"|kan du (ændre|rette|forbedre|lave om på) (det|dig|din|dit|dine))", re.I)
 _SIMPLE = re.compile(r"^(hej|hey|hi|tak|godmorgen|godnat|hvad er klokken|ok|okay)\b", re.I)
 
 
 def classify(text: str, has_image: bool = False) -> TaskProfile:
     if has_image:
         return TaskProfile("vision", 1, ("chat", "vision"))
-    if _CODE.search(text):
+    if _CODE.search(text) or _SELF.search(text):
         return TaskProfile("code", 2, ("chat", "code"))
     if _COMPLEX.search(text) or len(text) > 1500:
         return TaskProfile("complex", 2, ("chat",))
@@ -133,14 +137,21 @@ class ModelRouter:
                 txt = (c.text or "").strip()
                 out.append({"model": m.id, "ok": bool(txt), "detail": txt[:40] or "tomt svar"})
             except Exception as e:
-                out.append({"model": m.id, "ok": False, "detail": str(e)[:120]})
+                out.append({"model": m.id, "ok": False, "detail": (f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)[:160]})
         return out
 
     async def complete(self, system: str, messages: list[dict], task: TaskProfile,
                        override: str | None = None, max_tokens: int = 800) -> Completion:
         errors = []
         chars = len(system) + sum(len(str(m.get("content", ""))) for m in messages)
+        import time as _t
+        cool = getattr(self, "_cooldown", None)
+        if cool is None:
+            cool = self._cooldown = {}
         for spec in self.candidates(task, override):
+            if cool.get(spec.id, 0) > _t.time() and spec.id != override:
+                errors.append(f"{spec.id}: sat på pause (kræver betaling/nøgle)")
+                continue
             if spec.in_per_mtok or spec.out_per_mtok:
                 est = spec.cost(int(chars / 3.5), max_tokens)
                 if self.ledger_today() + est > self.budget.daily_usd:
@@ -161,4 +172,6 @@ class ModelRouter:
             except (ProviderError, Exception) as e:  # netværk, rate limit, kvote ...
                 errors.append(f"{spec.id}: {e}")
                 log.warning("Model %s fejlede: %s", spec.id, e)
+                if re.search(r"\b(401|402|403)\b|credits|subscribe|quota", str(e), re.I):
+                    cool[spec.id] = _t.time() + 6 * 3600   # betalingskrav/ugyldig nøgle: spring over i 6 timer
         raise ProviderError("Ingen modeller svarede: " + "; ".join(errors))

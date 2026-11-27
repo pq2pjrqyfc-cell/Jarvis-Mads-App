@@ -145,10 +145,15 @@ export class Voice {
     src.connect(an); an.connect(out.input); this.src = src;
     const data = new Uint8Array(an.fftSize);
     this.busy = true; this.onState("speaking");
-    let playing = true; const t0 = this.ac.currentTime, rate = src.playbackRate.value, lead = 0.06;
+    // Synk: lyden starter præcist om 50 ms (t0), og vi trækker højttalerens forsinkelse fra
+    // (outputLatency/baseLatency er 20-200 ms på Windows og Bluetooth). Ellers løber munden foran lyden.
+    let playing = true; const t0 = this.ac.currentTime + 0.05, rate = src.playbackRate.value, lead = this.lipLead ?? 0.05;
+    const lat = () => (this.ac.outputLatency || 0) + (this.ac.baseLatency || 0);
     const loop = () => {
       if (!playing) return;
-      const i = Math.floor(((this.ac.currentTime - t0) * rate + lead) * 100);
+      const heard = this.ac.currentTime - t0 - lat();
+      if (heard < -lead) { requestAnimationFrame(loop); return; }
+      const i = Math.floor((heard * rate + lead) * 100);
       const v = tl[Math.min(tl.length - 1, Math.max(0, i))];
       an.getByteTimeDomainData(data); let s2 = 0; for (const x of data) s2 += ((x - 128) / 128) ** 2;
       this.onLevel?.(0);
@@ -156,7 +161,7 @@ export class Voice {
       requestAnimationFrame(loop);
     };
     src.onended = () => { playing = false; this.busy = false; this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
-    src.start(); loop();
+    src.start(t0); loop();
   }
   _speakBrowser(text) {
     if (!("speechSynthesis" in window)) return;
@@ -165,10 +170,19 @@ export class Voice {
     const voices = speechSynthesis.getVoices();
     u.voice = voices.find((v) => /da/i.test(v.lang) && /male|mand|jeppe|christel/i.test(v.name)) || voices.find((v) => /da/i.test(v.lang)) || null;
     u.lang = "da-DK"; u.rate = 1.02; u.pitch = 0.85;
-    u.onstart = () => { this.busy = true; this.onState("speaking"); };
     // ingen rå lyd at analysere her -> munden følger bogstaverne i det ord, der siges lige nu
-    u.onboundary = (e) => { const w = text.slice(e.charIndex).split(/\s/)[0]; this.onWord ? this.onWord(w, u.rate) : this.onMouth(0.6); };
-    u.onend = () => { this.busy = false; this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    let gotBoundary = false, timer = null;
+    const say = (w) => (this.onWord ? this.onWord(w, u.rate) : this.onMouth(0.6));
+    u.onboundary = (e) => { gotBoundary = true; clearTimeout(timer); say(text.slice(e.charIndex).split(/\s/)[0]); };
+    u.onstart = () => {
+      this.busy = true; this.onState("speaking");
+      // iPhone/Safari sender ofte ingen ord-signaler: så går vi ordene igennem med en anslået taletakt
+      const words = text.replace(/[*_#`]/g, "").split(/\s+/).filter(Boolean); let k = 0;
+      const step = () => { if (gotBoundary || k >= words.length || !this.busy) return;
+        const w = words[k++]; say(w); timer = setTimeout(step, (w.length * 70 + 90) / u.rate); };
+      timer = setTimeout(step, 250);
+    };
+    u.onend = () => { clearTimeout(timer); this.busy = false; this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
     speechSynthesis.speak(u);
   }
 }
@@ -202,8 +216,11 @@ export function visemeTimeline(audio) {
     const rms = Math.sqrt(e / N); peak = Math.max(peak, rms);
     frames.push({ rms, f1: b1.f, f2: b2.f, e1: b1.e, e2: b2.e, hi: b3.e, lo: lo.e });
   }
+  // lokal top (±120 ms) -> stavelseskurve, så munden lukker mere mellem stavelserne (tydeligere synk)
+  const locMax = frames.map((_, i) => { let m = 1e-6; for (let j = Math.max(0, i - 12); j < Math.min(frames.length, i + 13); j++) m = Math.max(m, frames[j].rms); return m; });
   const out = frames.map((fr, i) => {
     const lvl = Math.min(1, fr.rms / (peak * 0.6));
+    const syl = Math.pow(Math.min(1, fr.rms / locMax[i]), 0.8);
     const tot = fr.e1 + fr.e2 + fr.hi + 1e-9;
     const voiced = lvl > 0.08;
     const sib = fr.hi / tot;                                       // s, f, t: meget diskant
@@ -220,7 +237,7 @@ export function visemeTimeline(audio) {
     // vokaler: F1 (kæbe) styrer åbning, F2 bred (i/e) eller rund (o/u)
     const f1n = Math.max(0, Math.min(1, (fr.f1 - 300) / 450));
     const f2n = Math.max(0, Math.min(1, (fr.f2 - 1100) / 900));
-    v.open = Math.min(1, (0.25 + 0.75 * f1n) * (0.35 + 0.75 * lvl));
+    v.open = Math.min(1, (0.25 + 0.75 * f1n) * (0.35 + 0.75 * lvl) * (0.35 + 0.65 * syl));
     v.wide = Math.max(0, f2n - 0.35) * 1.4;
     v.round = Math.max(0, 0.45 - f2n) * 2 * (1 - 0.5 * f1n);
     v.teeth = 0.3 * f2n;
