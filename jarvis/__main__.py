@@ -79,7 +79,10 @@ def main() -> None:
     if not args.no_browser:
         _open_browser(url)
     try:
-        uvicorn.run(create_app(j), host=args.host, port=args.port, log_level="warning")
+        app = create_app(j)
+        server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="warning"))
+        app.state.uv_server = server  # så skrivebordsappen kan stoppe kernen pænt
+        server.run()
     finally:
         if vs:
             vs.terminate()

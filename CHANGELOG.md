@@ -1,5 +1,14 @@
 # Ændringslog
 
+## v1.0.0 – Jarvis som skrivebordsprogram
+- Ny `Jarvis.exe` (jarvis/desktopapp): eget vindue (Edge WebView2 via pywebview), ikon i proceslinjen og ved uret (pystray).
+  Krydset skjuler vinduet, Jarvis kører videre (telefonen virker). Bakkemenu: Åbn, Åbn i browser, Genstart, Luk vinduet, Afslut helt.
+- Starter selv Jarvis-kernen usynligt (venv pythonw) eller kobler på en, der allerede kører. Kun én app ad gangen.
+- Indstillinger og mikrofontilladelse huskes (fast WebView2-profil i %LOCALAPPDATA%\Jarvis\webview).
+- Nyt endpoint POST /api/system/shutdown (kræver token, logges i audit) så kernen kan stoppes pænt.
+- scripts\build_desktop.bat bygger Jarvis.exe (PyInstaller) og Jarvis-Setup.exe (Inno Setup, uden administrator)
+  med genvej i Start-menuen, på skrivebordet og valgfri autostart. Nyt ikon ui/assets/jarvis.ico.
+
 ## v0.7 (2026-11-27): lokal stemme på grafikkortet, push, Google Kalender, mus/tastatur-agent
 - Stemmeserver (eget miljø, scripts/install_voice.bat): Røst-v3 (dansk Chatterbox, CoRal) som stemme,
   faster-whisper som lokal talegenkendelse, Resemblyzer som stemme-ID. Falder tilbage til Piper/browser.

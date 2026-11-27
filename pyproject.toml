@@ -18,6 +18,7 @@ dependencies = [
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 voice = ["faster-whisper>=1.0", "openwakeword>=0.6", "sounddevice>=0.4"]
 desktop = ["mss>=9", "pyautogui>=0.9", "pillow>=10"]
+app = ["pywebview>=5", "pystray>=0.19", "pillow>=10", "pyinstaller>=6"]
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"

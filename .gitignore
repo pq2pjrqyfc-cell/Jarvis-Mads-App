@@ -10,3 +10,5 @@ config/secrets.env
 *.egg-info/
 # Mads' personlige 3D-hoved (privat, ligger kun på PC'en)
 ui/assets/avatar3d/
+dist/
+build/

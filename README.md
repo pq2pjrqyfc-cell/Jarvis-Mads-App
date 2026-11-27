@@ -54,3 +54,9 @@ pytest
 | [DEPLOYMENT](docs/DEPLOYMENT.md) | Drift, backup, opdatering |
 | [DECISION_LOG](docs/DECISION_LOG.md) | Tekniske beslutninger og begrundelser |
 | [RESEARCH](docs/RESEARCH.md) | Research og kilder |
+
+## Skrivebordsprogram (Jarvis.exe)
+Dobbeltklik `scripts\build_desktop.bat` (efter `start_jarvis.bat` har kørt én gang). Det bygger og installerer
+Jarvis som et rigtigt Windows-program: "Jarvis" i Start-menuen og på skrivebordet, eget vindue og ikon ved uret.
+Krydset skjuler kun vinduet; højreklik på ikonet ved uret for "Afslut Jarvis helt". Afinstallér under
+Indstillinger > Apps (dine data og nøgler bliver liggende).

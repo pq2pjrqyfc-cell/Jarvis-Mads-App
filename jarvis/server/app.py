@@ -246,6 +246,16 @@ def create_app(j: Jarvis) -> FastAPI:
         from ..core import sysstats
         return await asyncio.to_thread(sysstats.stats, UI_DIR.parent)
 
+    @app.post("/api/system/shutdown", dependencies=[Depends(auth)])
+    async def system_shutdown():
+        """Skrivebordsappens "Afslut Jarvis helt": stopper kernen pænt (stemmeserveren stoppes bagefter)."""
+        srv = getattr(app.state, "uv_server", None)
+        if srv is None:
+            raise HTTPException(409, "Kernen kan ikke stoppes herfra (startet uden for python -m jarvis).")
+        a.audit.record("system_shutdown", source="desktop")
+        asyncio.get_running_loop().call_later(0.3, setattr, srv, "should_exit", True)
+        return {"ok": True}
+
     @app.post("/api/approve", dependencies=[Depends(auth)])
     async def approve(body: ApprovalIn):
         return (await a.resolve_approval(body.id, body.approve, body.pin)).__dict__
