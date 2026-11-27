@@ -55,7 +55,7 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q13 | Fuld mus/tastatur-styring af programmer og formularer | ⏳ | Næste fase: et separat, isoleret agent-lag med skærmbilleder (bevidst ikke bygget uden ekstra sikkerhed) |
 | Q13 | Systemadministration og installationer | 🟡 | `system_info` (læs). Installationer gør Jarvis ikke selv |
 | **Q14** | Modulære værktøjer og integrationer | ✅ | Hver integration er sit eget modul og kan slås fra |
-| Q14 | Selvudvidelse (opdage, researche, foreslå værktøjer) | 🟡 | Jarvis kan researche og foreslå. Den installerer ikke selv noget (bevidst) |
+| Q14 | Selvudvidelse (opdage, researche, foreslå værktøjer) | ✅ | v0.5: Jarvis kan læse og ændre sin egen kode via forslag, sandkasse-tests og din PIN. Installerer ikke pakker selv (bevidst) |
 | **Q15** | Billigste model først, eskalering efter opgave | ✅ | Router: lokal → billig → stærk |
 | Q15 | Budgetter dag/uge/måned, alarmer, fallback | ✅ | $1/$5/$15. Kun gratis modeller over budget |
 | Q15 | Forbrug pr. model | ✅ | **Nyt:** vises under System |
@@ -81,8 +81,8 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q18 | Genoptag fra checkpoint | ✅ | **Nyt:** baggrundsopgaver gemmes efter hvert trin |
 | Q18 | Gendan fra backup | 🟡 | Backups laves dagligt. Gendannelse er manuel (udpak zip-filen) |
 | Q18 | Lærer af fejl (lessons learned) | 🟡 | Fejl logges. Skrives ikke automatisk i hukommelsen |
-| **Q19** | Tests, dokumentation, rollback | ✅ | 69 tests, git-historik, CHANGELOG |
-| Q19 | Isoleret test af nye skills før brug | 🟡 | Sker i min udviklingsproces, ikke inde i Jarvis selv |
+| **Q19** | Tests, dokumentation, rollback | ✅ | 80 tests, git-historik, CHANGELOG, rollback af kodeændringer |
+| Q19 | Isoleret test af nye skills før brug | ✅ | v0.5: alle tests køres i en sandkasse-kopi, før en kodeændring lægges ind |
 | **Q20** | Research, blueprint, autonom faseopdelt implementering | ✅ | `docs/RESEARCH.md`, `PROJECT_BLUEPRINT.md`, `DEVELOPMENT_PLAN.md` |
 
 ## 2. Nyt i v0.4 (bygget i denne gennemgang)

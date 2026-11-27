@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 from pathlib import Path
 from typing import Any
@@ -62,20 +63,94 @@ def color_state(color: str) -> dict[str, Any]:
 
 
 def _norm(s: str) -> str:
-    return " ".join(s.lower().replace("-", " ").split())
+    return " ".join(s.lower().replace("-", " ").replace("_", " ").split())
+
+
+_STOP = {"lys", "lyset", "lysene", "lampe", "lampen", "lamper", "lamperne", "light", "lights", "lamp", "the",
+         "i", "på", "in", "ved", "mit", "min", "mine", "rum", "rummet", "room"}
+
+
+def _stem(w: str) -> str:
+    w = re.sub(r"(lyset|lysene|lys|lampen|lamperne|lampe|lamper)$", "", w) or w  # "stuelyset" -> "stue"
+    for suf in ("erne", "ene", "en", "et", "ne", "n"):
+        if len(w) - len(suf) >= 3 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def _tokens(s: str) -> set[str]:
+    return {_stem(t) for t in _norm(s).split() if t not in _STOP and _stem(t)}
 
 
 def _match(name: str, items: dict[str, dict]) -> str | None:
-    """Find id for et navn: præcis match først, ellers delvist match."""
+    """Find id for et navn: præcis match, ellers ord-match ("stuen"/"stuelyset" -> "Stue lys"), ellers delvist."""
     n = _norm(name)
     for i, v in items.items():
         if _norm(v.get("name", "")) == n:
             return i
+    want = _tokens(name)
+    if want:
+        best, score = None, 0.0
+        for i, v in items.items():
+            have = _tokens(v.get("name", ""))
+            if not have:
+                continue
+            common = len(want & have) or sum(1 for a in want for b in have if a.startswith(b) or b.startswith(a))
+            sc = common / max(len(want), len(have))
+            if sc > score:
+                best, score = i, sc
+        if best and score >= 0.5:
+            return best
     for i, v in items.items():
         vn = _norm(v.get("name", ""))
         if vn and (n in vn or vn in n):
             return i
     return None
+
+
+# ---------- faste lyskommandoer uden AI-model ----------
+_LIGHT_WORD = re.compile(r"(lys|lamp|light|belysning)", re.I)
+_ON = re.compile(r"\b(tænd|tænde|turn on|switch on|lights? on)\b", re.I)
+_OFF = re.compile(r"\b(sluk|slukke|turn off|switch off|lights? off)\b", re.I)
+_DIM = re.compile(r"\b(dæmp|dæmpe|dim)\b", re.I)
+_UP = re.compile(r"\b(skru op|lysere|brighter|fuld styrke)\b", re.I)
+_DOWN = re.compile(r"\b(skru ned|mørkere|darker)\b", re.I)
+_PCT = re.compile(r"(\d{1,3})\s*(%|procent|percent)")
+
+
+def parse_light_command(text: str) -> dict | None:
+    """Forstår fx 'sluk stuelyset', 'tænd lyset i køkkenet', 'dæmp stuen til 30 %', 'gør stuen blå', 'sluk alt lys'."""
+    t = _norm(re.sub(r"^(hey |hej )?jarvis[,!.:]?\s*", "", text.strip(), flags=re.I)).rstrip(".!?")
+    if len(t) > 90 or "?" in text:
+        return None
+    color = next((c for c in sorted(set(COLORS) | set(WHITES), key=len, reverse=True)
+                  if re.search(rf"\b{re.escape(c)}\b", t)), None)
+    on = True if _ON.search(t) else False if _OFF.search(t) else None
+    pct = _PCT.search(t)
+    bri = int(pct.group(1)) if pct else (30 if _DIM.search(t) else 100 if _UP.search(t) else 30 if _DOWN.search(t) else None)
+    if on is None and bri is None and color is None:
+        return None
+    strict = not _LIGHT_WORD.search(t)  # fx "dæmp stuen": kun hvis "stuen" er et kendt rum/lampe
+    if any(w in t for w in ("alt lys", "alle lys", "alle lamper", "hele huset", "overalt", "all lights", "everything")):
+        target = "alle"
+    else:
+        m = re.search(r"\b(?:i|på|in|ved)\s+(?:the\s+)?([a-zæøå0-9 ]+?)(?:\s+(?:til|to|på|blå|rød|grøn)\b.*)?$", t)
+        target = m.group(1) if m else None
+        if not target:  # "sluk stuelyset", "gør stuen blå", "dæmp soveværelset"
+            m = re.search(r"\b(?:tænd|tænde|sluk|slukke|dæmp|dæmpe|gør|sæt|skru op for|skru ned for)\s+(?:for\s+)?(?:lyset\s+i\s+)?([a-zæøå0-9]+)", t)
+            target = m.group(1) if m else None
+        if target:
+            words = [w for w in target.split() if w not in _STOP and w != color and not w.isdigit()
+                     and w not in ("til", "procent", "op", "ned", "for", "igen", "lige", "venligst", "please",
+                                   "tak", "nu", "også", "again", "%")]
+            target = " ".join(words)
+            if not target or _stem(target) in ("", "lys"):
+                target = None
+        if not target:
+            if strict:
+                return None
+            target = "alle"  # "tænd lyset" uden rum = alle lys
+    return {"target": target, "on": on, "brightness": bri, "color": color, "strict": strict}
 
 
 class HueBridge:
@@ -182,6 +257,15 @@ class HueBridge:
             raise RuntimeError("; ".join(e for e in errs if e))
         return data
 
+    async def knows(self, name: str) -> bool:
+        """Er navnet et kendt rum, en zone eller en lampe?"""
+        if not self.paired:
+            return False
+        if _norm(name) in ALL_WORDS:
+            return True
+        groups = {i: g for i, g in (await self._get("groups")).items() if g.get("type") in ("Room", "Zone")}
+        return bool(_match(name, groups) or _match(name, await self._get("lights")))
+
     async def overview(self) -> dict[str, Any]:
         lights, groups, scenes = await asyncio.gather(self._get("lights"), self._get("groups"), self._get("scenes"))
         rooms = []
@@ -287,3 +371,35 @@ def register(reg: ToolRegistry, hue: HueBridge) -> None:
                       params={"target": "str", "on": "bool?", "brightness": "int?", "color": "str?"}))
     reg.register(Tool("hue_scene", "Aktivér en Philips Hue-scene, evt. i et bestemt rum", "lights", scene,
                       integration="hue", params={"scene": "str", "room": "str?"}))
+
+
+def make_intent(hue: "HueBridge"):
+    """Fast lyskommando uden AI-model. Returnerer (værktøj, args, svar) eller None."""
+    async def intent(text: str):
+        cmd = parse_light_command(text)
+        if not cmd or not hue.paired:
+            return None
+        if cmd.pop("strict") and not await hue.knows(cmd["target"]):
+            return None
+
+        def render(out) -> str:
+            if not isinstance(out, dict):
+                return str(out)
+            if out.get("error") and not out.get("rooms"):
+                return f"Det lykkedes ikke, hr.: {out['error']}"
+            if not out.get("ok"):
+                return (f"Jeg kan ikke finde '{cmd['target']}', hr. Dine rum er: {', '.join(out.get('rooms', []))}. "
+                        f"Lamper: {', '.join(out.get('lights', []))}.")
+            st, parts = out.get("set", {}), []
+            if st.get("on") is False:
+                parts.append("slukket")
+            else:
+                if "bri" in st:
+                    parts.append(f"sat til {round(st['bri'] / 254 * 100)} %")
+                if "xy" in st or "ct" in st:
+                    parts.append(f"skiftet til {cmd['color']}")
+                if not parts:
+                    parts.append("tændt")
+            return f"{out['target']} er {' og '.join(parts)}, hr."
+        return "hue_light", {k: v for k, v in cmd.items() if v is not None}, render
+    return intent

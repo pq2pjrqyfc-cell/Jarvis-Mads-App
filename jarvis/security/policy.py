@@ -30,14 +30,14 @@ class Decision(str, Enum):
 HARD_RED = frozenset({
     "payment", "purchase", "delete_important", "security_change", "permission_change",
     "privilege_escalation", "system_change", "install", "run_script", "irreversible",
-    "share_private_data", "credential_access",
+    "share_private_data", "credential_access", "self_modify",
 })
 
 DEFAULT_CATEGORY_RISK: dict[str, Risk] = {
     "research": Risk.GREEN, "summarize": Risk.GREEN, "organize": Risk.GREEN,
     "memory_read": Risk.GREEN, "memory_write": Risk.GREEN, "read_file": Risk.GREEN,
     "web_read": Risk.GREEN, "status": Risk.GREEN, "smart_home_read": Risk.GREEN,
-    "lights": Risk.GREEN, "email_read": Risk.GREEN, "calendar_read": Risk.GREEN,  # lys (Hue) er lav risiko og kan altid ændres tilbage
+    "lights": Risk.GREEN, "code_read": Risk.GREEN, "email_read": Risk.GREEN, "calendar_read": Risk.GREEN,  # lys (Hue) er lav risiko og kan altid ændres tilbage
     "send_message": Risk.YELLOW, "send_email": Risk.YELLOW, "calendar_change": Risk.YELLOW,
     "booking": Risk.YELLOW, "write_file": Risk.YELLOW, "smart_home_control": Risk.YELLOW,
     "computer_control": Risk.YELLOW, "browser_action": Risk.YELLOW, "memory_forget": Risk.YELLOW,

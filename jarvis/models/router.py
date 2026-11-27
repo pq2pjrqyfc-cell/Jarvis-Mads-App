@@ -29,7 +29,7 @@ class TaskProfile:
 
 
 _COMPLEX = re.compile(r"analys|strateg|sammenlign|vurder|beslut|arkitektur|plan for|grundig|detaljeret|explain in depth|compare", re.I)
-_CODE = re.compile(r"\b(kode|code|python|javascript|funktion|bug|fejl i koden|script|regex|sql)\b", re.I)
+_CODE = re.compile(r"\b(kode|code|python|javascript|funktion|bug|fejl i koden|script|regex|sql|kodning|koden|egen kode|selvudvikling|kernekode)\b", re.I)
 _SIMPLE = re.compile(r"^(hej|hey|hi|tak|godmorgen|godnat|hvad er klokken|ok|okay)\b", re.I)
 
 

@@ -1,5 +1,14 @@
 # Ændringslog
 
+## v0.5 (2026-11-27): Hue-fejl, nyt Jarvis-udseende, selvudvikling
+- Hue: lyskommandoer ("sluk stuelyset", "tænd lyset i stuen") udføres nu direkte uden AI-model, så den lokale model
+  ikke kan påstå at have slukket uden at gøre det. Bedre rum-genkendelse ("stuelyset" -> "Stue lys").
+- Jarvis påstår aldrig at have udført en handling uden et rigtigt værktøjsresultat.
+- Avatar: hver prik svæver for sig selv; munden har over-/underlæbe, kæbe og mundvige og formes efter lyden.
+- HUD-udseende (ringe, ur, hjørner, Orbitron-skrift). Passer på iPhone 15 Pro Max uden at scrolle.
+- Selvudvikling: code_list, code_read, code_propose (grøn), code_apply (rød + PIN, tests i sandkasse først),
+  code_rollback. Sikkerhedslaget, kernens værktøjskontrol og eksisterende tests er låst (Q17). Ny sektion under System.
+
 ## v0.4 (2026-11-27): gennemgang af Q1-Q20
 Se `docs/STATUS_Q1_Q20.md` for status pr. krav.
 - Web-research (web_search, web_read) uden nøgle; lokale adresser blokeret.

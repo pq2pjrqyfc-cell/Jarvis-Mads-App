@@ -68,16 +68,24 @@ export class Voice {
     const audio = await this.ac.decodeAudioData(buf);
     const src = this.ac.createBufferSource(), an = this.ac.createAnalyser();
     an.fftSize = 512; src.buffer = audio; src.connect(an); an.connect(this.ac.destination); this.src = src;
-    const data = new Uint8Array(an.fftSize);
+    const data = new Uint8Array(an.fftSize), freq = new Uint8Array(an.frequencyBinCount);
+    const hz = this.ac.sampleRate / an.fftSize, band = (lo, hi) => {
+      let s = 0, n = 0; for (let i = Math.floor(lo / hz); i <= Math.min(freq.length - 1, hi / hz); i++) { s += freq[i]; n++; }
+      return n ? s / n / 255 : 0; };
     this.busy = true; this.onState("speaking");
     let playing = true;
     const loop = () => {
       if (!playing) return;
-      an.getByteTimeDomainData(data); let s = 0;
+      an.getByteTimeDomainData(data); an.getByteFrequencyData(freq); let s = 0;
       for (const v of data) s += ((v - 128) / 128) ** 2;
-      this.onMouth(Math.min(1, Math.sqrt(s / data.length) * 5)); requestAnimationFrame(loop);
+      const rms = Math.sqrt(s / data.length);
+      // åbning fra lydstyrken; form fra klangen: meget diskant = bred mund (i/e/s), meget bas = rund (o/u)
+      const low = band(150, 900), high = band(2200, 6500);
+      const open = Math.max(0, Math.min(1, (rms - 0.015) * 6.5));
+      const shape = Math.max(-1, Math.min(1, ((high + 0.02) / (low + 0.02) - 0.45) * 2.2));
+      this.onMouth(open, shape); requestAnimationFrame(loop);
     };
-    src.onended = () => { playing = false; this.busy = false; this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    src.onended = () => { playing = false; this.busy = false; this.onMouth(0, 0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
     src.start(); loop();
   }
   _speakBrowser(text) {

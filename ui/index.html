@@ -6,11 +6,19 @@
 <meta name="theme-color" content="#02060c">
 <link rel="manifest" href="/ui/manifest.json">
 <title>Jarvis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Rajdhani:wght@500;600&display=swap">
 <link rel="stylesheet" href="/ui/style.css">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>
 <body>
 <main class="stage">
   <canvas id="avatar" aria-label="Jarvis avatar"></canvas>
+  <div class="hud hud-tl"><div class="brand">JARVIS</div><div class="sub">Personlig assistent · online</div></div>
+  <div class="hud hud-tr"><div id="clock" class="clock">--:--</div><div id="date" class="sub"></div></div>
+  <div class="hud hud-bl sub" id="hudinfo"></div>
+  <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
   <div class="status"><span class="dot"></span><span id="state">Standby</span></div>
 </main>
 
@@ -75,6 +83,10 @@
     <h3>Philips Hue</h3>
     <div id="hue" class="small"></div>
     <div class="row"><button id="huepair">Forbind Hue</button></div>
+    <h3>Selvudvikling (Jarvis' egne kodeændringer)</h3>
+    <div class="small">Jarvis kan foreslå ændringer i sin egen kode. Testene køres i en sandkasse, og intet ændres før du godkender med din PIN. Sikkerhedslaget er låst.</div>
+    <ul id="selfdev" class="list small"></ul>
+    <pre id="selfdev-diff" class="diff" hidden></pre>
     <h3>Audit-log</h3>
     <ul id="audit" class="list small"></ul>
   </section>
@@ -82,6 +94,7 @@
 
 <div id="approval" class="approval" hidden>
   <p id="approval-text"></p>
+  <pre id="approval-diff" class="diff" hidden></pre>
   <input id="approval-pin" type="password" inputmode="numeric" placeholder="PIN" hidden>
   <div class="row"><button id="approve-yes">Godkend</button><button id="approve-no" class="ghost">Afvis</button></div>
 </div>

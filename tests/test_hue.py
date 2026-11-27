@@ -103,3 +103,28 @@ def test_hue_api_routes(jarvis):
     assert c.get("/api/hue", headers=h).json()["paired"] is False
     assert c.post("/api/hue/pair", json={"ip": "8.8.8.8"}, headers=h).status_code == 400
     assert c.get("/api/hue").status_code == 401
+
+
+async def test_light_commands_bypass_model(jarvis, fake, providers):
+    """Lyskommandoer må ikke gå gennem AI-modellen (den 'lod som om' den slukkede)."""
+    jarvis.hue.transport = httpx.MockTransport(fake)
+    await jarvis.hue.pair()
+    a = jarvis.assistant
+    for text, expect in [("sluk stuelyset", {"on": False}), ("Jarvis, tænd lyset i stuen igen", {"on": True}),
+                         ("dæmp stuen til 30 %", {"bri": 76, "on": True}), ("sluk alt lys", {"on": False})]:
+        before = len(fake.puts)
+        r = await a.handle(text)
+        assert r.model == "local" and r.tools_used == ["hue_light"], text
+        assert len(fake.puts) == before + 1 and fake.puts[-1][1] == expect, text
+    assert fake.puts[-1][0] == "/api/u123/groups/0/action"
+    r = await a.handle("gør stuen blå")
+    assert "blå" in r.text and "xy" in fake.puts[-1][1]
+    assert not any(p.calls for p in providers.values() if hasattr(p, "calls"))  # ingen modelkald
+    r = await a.handle("sluk computeren")   # ikke et rum -> går videre til modellen
+    assert r.tools_used != ["hue_light"]
+
+
+def test_room_matching():
+    from jarvis.tools.hue import _match
+    items = {"1": {"name": "Stue lys"}, "2": {"name": "Køkken"}, "3": {"name": "Soveværelse"}}
+    assert [_match(n, items) for n in ["stuen", "stuelyset", "køkkenet", "soveværelset", "bad"]] == ["1", "1", "2", "3", None]

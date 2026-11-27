@@ -21,6 +21,7 @@ from ..tools import mail_calendar
 from .notify import Notifier, Settings
 from .scheduler import Reminders, Scheduler
 from .tasks import TaskManager
+from .. import selfdev
 from ..tools.registry import ToolRegistry
 from ..bridge.messages import MessageBridge
 from .assistant import Assistant
@@ -40,6 +41,7 @@ class Jarvis:
     tasks: TaskManager | None = None
     reminders: Reminders | None = None
     scheduler: Scheduler | None = None
+    selfdev: "selfdev.SelfDev | None" = None
 
     def save_security(self) -> None:
         a = self.assistant
@@ -79,10 +81,13 @@ def build(cfg: Config, providers=None) -> Jarvis:
     files_mod.register(tools, ftools)
     computer_mod.register(tools, computer_mod.Computer(), ftools)
     mail_calendar.register(tools)
+    sd = selfdev.SelfDev(dd)
+    selfdev.register(tools, sd)
     bus = EventBus()
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
     settings = Settings(dd)
     assistant.settings = settings
+    assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
     reminders = Reminders(dd)
     tasks = TaskManager(dd, assistant, notifier)
@@ -103,7 +108,7 @@ def build(cfg: Config, providers=None) -> Jarvis:
     scheduler = Scheduler(dd, reminders, notifier, settings, briefing)
     bridge = MessageBridge(dd, assistant)
     return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge, hue,
-                  settings, notifier, tasks, reminders, scheduler)
+                  settings, notifier, tasks, reminders, scheduler, sd)
 
 
 def _register_task_tools(reg: ToolRegistry, tasks: TaskManager, reminders: Reminders) -> None:

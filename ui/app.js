@@ -7,7 +7,7 @@ try { if (token) localStorage.setItem("jarvis_token", token); else token = local
 if (params.get("token")) history.replaceState(null, "", "/");
 
 const $ = (id) => document.getElementById(id);
-const avatar = new ParticleAvatar($("avatar"));
+const avatar = new ParticleAvatar($("avatar")); window.jarvisAvatar = avatar;
 const LABELS = { standby: "Standby", listening: "Lytter", thinking: "Tænker", speaking: "Taler",
   working: "Arbejder", approval: "Kræver godkendelse", error: "Opmærksomhed" };
 let serverState = "standby";
@@ -28,7 +28,7 @@ function addMsg(who, text, meta = "") {
 
 // ---- tale ----
 const voice = new Voice({
-  onLevel: (v) => avatar.setMic(v), onMouth: (v) => avatar.setMouth(v),
+  onLevel: (v) => avatar.setMic(v), onMouth: (v, shape) => avatar.setMouth(v, shape),
   onState: (s) => showState(s === "idle" ? serverState : s),
   onText: (t) => send(t),
   tts: async (text) => {
@@ -61,6 +61,12 @@ function askApproval(p) {
   $("approval").hidden = false;
   $("approval-text").textContent = `Jarvis vil udføre "${p.tool}" (${p.risk}). ${p.reason}\n${JSON.stringify(p.args)}`;
   $("approval-pin").hidden = !p.require_pin; $("approval-pin").value = "";
+  $("approval-diff").hidden = true;
+  if (p.tool === "code_apply" && p.args && p.args.id) {
+    api(`/api/selfdev/${encodeURIComponent(p.args.id)}/diff`).then((d) => {
+      $("approval-diff").textContent = d.diff || "(ingen ændringer)"; $("approval-diff").hidden = false;
+    }).catch(() => {});
+  }
   const done = async (ok) => {
     $("approval").hidden = true;
     const r = await api("/api/approve", { method: "POST", body: JSON.stringify({ id: p.id, approve: ok, pin: $("approval-pin").value || null }) });
@@ -116,7 +122,7 @@ async function loadSystem() {
     $("bridge").textContent = `Udbakke: ${ob.count} besked(er) venter på at blive sendt fra iPhonen. ` +
       `Auto-svar til: ${br.auto_reply.join(", ") || "ingen"}. Stående tilladelse til at sende: ${br.send_message_granted ? "ja" : "nej"}.`;
   } catch {}
-  loadHue(); loadSettings();
+  loadHue(); loadSettings(); loadSelfdev();
   const bm = Object.entries(b.by_model || {}).filter(([, v]) => v > 0).map(([k, v]) => `${k} $${v.toFixed(4)}`).join(", ");
   if (bm) { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = "Forbrug pr. model"; dd.textContent = bm; dd.style.margin = 0; $("sys").append(dt, dd); }
   $("audit").innerHTML = "";
@@ -280,3 +286,53 @@ function connect() {
 }
 connect();
 addMsg("jarvis", "Hvordan kan jeg hjælpe dig i dag, hr.?");
+
+// ---- HUD: ur og status ----
+function tickClock() {
+  const d = new Date();
+  $("clock").textContent = d.toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" });
+  $("date").textContent = d.toLocaleDateString("da-DK", { weekday: "long", day: "numeric", month: "long" });
+}
+tickClock(); setInterval(tickClock, 10000);
+async function hudInfo() {
+  try {
+    const s = await api("/api/status");
+    $("hudinfo").textContent = `Modeller: ${s.models.length} · Værktøjer: ${s.tools.length} · Forbrug i dag $${s.budget.today.toFixed(2)}`;
+  } catch {}
+}
+hudInfo(); setInterval(hudInfo, 60000);
+
+// ---- selvudvikling ----
+const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet" };
+async function loadSelfdev() {
+  try {
+    const items = await api("/api/selfdev");
+    const ul = $("selfdev"); ul.innerHTML = "";
+    if (!items.length) { ul.innerHTML = "<li>Ingen forslag endnu. Bed Jarvis om at forbedre sin egen kode.</li>"; return; }
+    for (const it of items) {
+      const li = document.createElement("li");
+      const txt = document.createElement("span");
+      txt.textContent = `${it.summary} `;
+      const st = document.createElement("small"); st.textContent = `(${SD_STATUS[it.status] || it.status}) ${it.files.join(", ")}`;
+      txt.appendChild(st);
+      const btns = document.createElement("span"); btns.className = "btns";
+      const mk = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; btns.appendChild(b); };
+      mk("Vis", async () => {
+        const d = await api(`/api/selfdev/${it.id}/diff`);
+        $("selfdev-diff").textContent = d.diff || "(tom)"; $("selfdev-diff").hidden = false;
+      });
+      const act = async (action, ask) => {
+        const pin = prompt(ask); if (!pin) return;
+        try {
+          toast(action === "apply" ? "Kører tests i sandkassen…" : "Ruller tilbage…");
+          const r = await api(`/api/selfdev/${it.id}/${action}`, { method: "POST", body: JSON.stringify({ pin }) });
+          toast(r.message || (r.ok ? "Færdig." : "Fejlede."), r.ok ? "" : "warning");
+        } catch (e) { toast("Fejl: " + e.message, "warning"); }
+        loadSelfdev();
+      };
+      if (it.status === "proposed" || it.status === "tests_failed") mk("Godkend", () => act("apply", "Din PIN for at teste og anvende ændringen"));
+      if (it.status === "applied") mk("Rul tilbage", () => act("rollback", "Din PIN for at rulle ændringen tilbage"));
+      li.append(txt, btns); ul.appendChild(li);
+    }
+  } catch {}
+}

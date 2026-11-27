@@ -85,6 +85,10 @@ class SettingsIn(BaseModel):
     briefing: bool | None = None
 
 
+class PinOnly(BaseModel):
+    pin: str | None = None
+
+
 class IntegrationIn(BaseModel):
     name: str
     enabled: bool
@@ -323,6 +327,36 @@ def create_app(j: Jarvis) -> FastAPI:
         a.audit.record("integration_toggle", integration=body.name, enabled=body.enabled)
         j.save_security()
         return {"disabled": sorted(a.policy.disabled_integrations)}
+
+    # ---------- selvudvikling (Q14/Q19): forslag, diff, anvend/rul tilbage med PIN ----------
+    def _need_pin(pin: str | None):
+        if a.pin.digest is None:
+            raise HTTPException(403, "Sæt en PIN under System først. Kodeændringer kræver altid PIN.")
+        if not a.pin.verify(pin):
+            raise HTTPException(403, "Forkert PIN")
+
+    @app.get("/api/selfdev", dependencies=[Depends(auth)])
+    def selfdev_list():
+        return j.selfdev.proposals() if j.selfdev else []
+
+    @app.get("/api/selfdev/{pid}/diff", dependencies=[Depends(auth)])
+    def selfdev_diff(pid: str):
+        try:
+            return {"id": pid, "diff": j.selfdev.diff(pid)}
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+
+    @app.post("/api/selfdev/{pid}/{action}", dependencies=[Depends(auth)])
+    async def selfdev_action(pid: str, action: str, body: PinOnly):
+        if action not in ("apply", "rollback"):
+            raise HTTPException(404, "Ukendt handling")
+        _need_pin(body.pin)
+        try:
+            res = await j.selfdev.apply(pid) if action == "apply" else j.selfdev.rollback(pid)
+        except (KeyError, RuntimeError, PermissionError) as e:
+            raise HTTPException(400, str(e))
+        a.audit.record(f"selfdev_{action}", id=pid, ok=res.get("ok"))
+        return res
 
     # ---------- Philips Hue ----------
     @app.get("/api/hue", dependencies=[Depends(auth)])

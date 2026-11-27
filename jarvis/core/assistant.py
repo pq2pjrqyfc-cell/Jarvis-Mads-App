@@ -62,6 +62,9 @@ class Assistant:
         self.pending: dict[str, PendingApproval] = {}
         self.settings = None          # sættes af factory (statusniveau)
         self.approval_hooks: list = []  # kaldes efter en godkendt handling er udført (fx baggrundsopgaver)
+        # Faste kommandoer uden AI-model (fx "sluk lyset i stuen"): hurtige, gratis og kan ikke "lade som om".
+        # Hver intent: async funktion(tekst) -> (værktøj, args, svar-funktion) eller None.
+        self.intents: list = []
 
     # ---------- lokale kommandoer ----------
     def _local_command(self, text: str) -> Reply | None:
@@ -93,6 +96,25 @@ class Assistant:
                          f"Tilgængelige modeller: {', '.join(avail)}.")
         return None
 
+    async def _fast_intent(self, text: str) -> Reply | None:
+        for parse in self.intents:
+            try:
+                hit = await parse(text)
+            except Exception:
+                log.exception("intent fejlede")
+                hit = None
+            if not hit:
+                continue
+            name, args, render = hit
+            self.bus.set_state(AvatarState.WORKING)
+            out = await self.run_tool(name, args)
+            if isinstance(out, PendingApproval):
+                self.bus.set_state(AvatarState.APPROVAL)
+                return Reply(f"Det kræver din godkendelse, hr.: {name} ({out.reason})", "local",
+                             approval=out.__dict__, tools_used=[name])
+            return Reply(render(out), "local", tools_used=[name])
+        return None
+
     # ---------- hovedindgang ----------
     async def handle(self, text: str, device: str = "web", model_override: str | None = None) -> Reply:
         text = (text or "").strip()
@@ -109,7 +131,7 @@ class Assistant:
         self._expire_pending()
         try:
             self.memory.log_conversation(self.cfg.owner, text, device)
-            reply = self._local_command(text)
+            reply = self._local_command(text) or await self._fast_intent(text)
             if reply:
                 self._push(text, reply.text)
             else:
@@ -143,7 +165,8 @@ class Assistant:
         used: list[str] = []
         model = "local"
         for _ in range(max_steps):
-            comp = await self.router.complete(sysp, msgs, task, override)
+            comp = await self.router.complete(sysp, msgs, task, override,
+                                              max_tokens=4000 if getattr(task, "kind", "") == "code" else 800)
             model = comp.model_id
             m = _TOOL_RE.search(comp.text)
             if not m:
@@ -162,7 +185,7 @@ class Assistant:
             if isinstance(result, PendingApproval):
                 return {"text": "", "model": model, "used": used, "approval": result, "messages": msgs}
             msgs = msgs + [{"role": "user", "content": wrap_untrusted(
-                f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:6000])}]
+                f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:12000])}]
             if on_step:
                 await on_step(name, result, msgs)
         return {"text": "", "model": model, "used": used, "approval": None, "messages": msgs, "exhausted": True}
