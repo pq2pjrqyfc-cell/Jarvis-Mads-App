@@ -97,3 +97,15 @@ select { background:#020b12; border:1px solid var(--line); color:var(--text); bo
 .stats .models, .hud-br .models { font:500 11px var(--hud); color:var(--dim); margin-top:4px; }
 .stats { padding:4px 0 6px; }
 @media (max-width: 900px) { .hud-br { display:none !important; } }
+
+/* v0.9: stemme-indlæring */
+.vwiz { position:fixed; inset:0; background:rgba(0,4,10,.78); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+.vbox { width:min(560px, 100%); background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px 20px;
+  box-shadow:0 0 40px rgba(34,211,255,.15); }
+.vhead { display:flex; justify-content:space-between; align-items:center; font:600 15px var(--hud); letter-spacing:.14em; text-transform:uppercase; color:var(--cyan); }
+.vbox blockquote { margin:14px 0; padding:14px 16px; border-left:3px solid var(--cyan); background:rgba(0,40,60,.35); font-size:19px; line-height:1.45; color:var(--text); }
+.vmeter { height:10px; background:rgba(15,53,80,.6); border-radius:6px; overflow:hidden; margin:10px 0; }
+.vmeter span { display:block; height:100%; width:0; background:linear-gradient(90deg,#0aa5d6,var(--cyan)); box-shadow:0 0 10px rgba(34,211,255,.7); transition:width .08s; }
+.vdots { display:flex; gap:6px; margin:10px 0; }
+.vdots i { width:12px; height:12px; border-radius:50%; background:rgba(15,53,80,.9); }
+.vdots i.ok { background:var(--cyan); box-shadow:0 0 8px var(--cyan); } .vdots i.bad { background:var(--amber); } .vdots i.cur { outline:2px solid var(--cyan); }

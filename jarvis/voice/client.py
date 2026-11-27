@@ -102,8 +102,14 @@ class VoiceClient:
     async def stt(self, audio: bytes) -> dict:
         return await self._post("/stt", audio)
 
-    async def enroll(self, audio: bytes) -> dict:
-        return await self._post("/voiceid/enroll", audio)
+    async def enroll(self, audio: bytes, reset: bool = False) -> dict:
+        return await self._post("/voiceid/enroll" + ("?reset=1" if reset else ""), audio)
+
+    async def voice_finish(self) -> dict:
+        return await self._post("/voiceid/finish", b"")
+
+    async def voice_test(self, audio: bytes) -> dict:
+        return await self._post("/voiceid/test", audio)
 
     async def reset_voice(self) -> dict:
         return await self._post("/voiceid/reset", b"")

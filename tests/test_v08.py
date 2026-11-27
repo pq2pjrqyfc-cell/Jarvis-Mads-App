@@ -96,3 +96,29 @@ def test_real_answers_are_untouched(jarvis, providers):
         providers[k].script = ["Det bliver solskin i morgen, hr."]
     r = asyncio.run(jarvis.assistant.handle("hvordan bliver vejret"))
     assert r.text == "Det bliver solskin i morgen, hr."
+
+
+def test_old_half_dollar_budget_is_migrated_once(tmp_path, providers):
+    import json
+    from tests.conftest import make_cfg
+    from jarvis.core.factory import build
+    (tmp_path / "settings.json").write_text(json.dumps({"daily_budget_usd": 0.5}), encoding="utf-8")
+    j = build(make_cfg(tmp_path), providers)
+    assert j.settings.get("daily_budget_usd") == 0.6
+    j.settings.update(daily_budget_usd=0.4)          # senere valg bliver ikke overskrevet
+    j2 = build(make_cfg(tmp_path), providers)
+    assert j2.settings.get("daily_budget_usd") == 0.4
+
+
+def test_voice_store_finish_removes_outliers_and_sets_threshold(tmp_path):
+    np = __import__("pytest").importorskip("numpy")
+    from jarvis.voice.server import VoiceStore
+    rng = np.random.default_rng(1)
+    me = rng.normal(size=256)
+    st = VoiceStore(tmp_path / "v.npy")
+    for k in range(7):
+        st.enroll(me + rng.normal(scale=0.3, size=256), reset=(k == 0))
+    st.enroll(rng.normal(size=256))                   # en fremmed / støj
+    r = st.finish()
+    assert r["ok"] and r["samples"] == 7 and r["removed"] == 1 and 0.62 <= r["threshold"] <= 0.82
+    assert st.score(me) > r["threshold"]

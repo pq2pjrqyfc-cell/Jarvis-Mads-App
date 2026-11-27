@@ -8,14 +8,15 @@ from jarvis.models.router import TaskProfile
 from jarvis.server.app import create_app
 
 
-def test_default_daily_budget_is_half_a_dollar(jarvis):
-    assert jarvis.assistant.router.budget.daily_usd == 0.5
-    assert jarvis.settings.get("daily_budget_usd") == 0.5
+def test_default_daily_budget_is_60_cents(jarvis):
+    # Mads hævede selv dagsloftet fra $0.50 til $0.60 (27-11-2026)
+    assert jarvis.assistant.router.budget.daily_usd == 0.6
+    assert jarvis.settings.get("daily_budget_usd") == 0.6
 
 
 async def test_paid_models_skipped_when_call_would_exceed_budget(jarvis, providers):
     r = jarvis.assistant.router
-    r.ledger.add("strong/c", "chat", 0.499, 0, 0)  # næsten hele dagsbudgettet brugt
+    r.ledger.add("strong/c", "chat", 0.599, 0, 0)  # næsten hele dagsbudgettet brugt
     comp = await r.complete("sys", [{"role": "user", "content": "hej"}], TaskProfile("code", 2, ("chat", "code")),
                             max_tokens=4000)
     assert comp.model_id == "local/x"  # kun gratis model

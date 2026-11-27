@@ -95,16 +95,96 @@ async function loadGcal() {
   } catch {}
 }
 loadGcal();
+// ---- v0.9: stemme-indlæring med 8 forskellige sætninger, kvalitetstjek og egen tærskel ----
+const VOICE_SENTENCES = [
+  "Jarvis, det er mig. Tænd lyset i stuen og sæt det på halv styrke.",
+  "Hvad står der i min kalender i morgen, og hvornår skal jeg hjemmefra?",
+  "Skriv en påmindelse om at ringe til tandlægen på torsdag klokken ni.",
+  "Syv sorte svaner svømmer stille over søen ved solnedgang.",
+  "Hvor meget koster en kop kaffe i København i forhold til Aarhus?",
+  "Sluk alt lyset, lås op for hoveddøren og spil noget rolig musik.",
+  "Fortæl mig kort, hvad der er sket i verden i dag, og hvordan vejret bliver.",
+  "Fortæl selv frit om din dag i et par sætninger. Bare tal naturligt.",
+];
+async function recordUtterance(onLevel, maxMs = 12000) {
+  const stream = await voice._stream(); try { await voice.micAc?.resume(); } catch {}
+  const an = voice.analyser;
+  const rec = new MediaRecorder(stream), parts = [];
+  rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+  const done = new Promise((r) => (rec.onstop = r));
+  const buf = new Uint8Array(an.fftSize);
+  const lvl = () => { an.getByteTimeDomainData(buf); let s = 0; for (const v of buf) s += ((v - 128) / 128) ** 2; return Math.sqrt(s / buf.length); };
+  let noise = 0.01; for (let i = 0; i < 6; i++) { noise = Math.max(noise * 0.8, lvl()); await new Promise((r) => setTimeout(r, 25)); }
+  const th = Math.max(0.02, noise * 2.5);
+  rec.start(200);
+  const t0 = Date.now(); let last = Date.now(), spoke = 0;
+  while (Date.now() - t0 < maxMs) {
+    const l = lvl(); onLevel(Math.min(1, l * 5));
+    if (l > th) { if (!spoke) spoke = Date.now(); last = Date.now(); }
+    if (spoke && Date.now() - spoke > 2500 && Date.now() - last > 1200) break;   // stop efter 1,2 sek. stilhed
+    if (!spoke && Date.now() - t0 > 6000) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  rec.stop(); await done; onLevel(0);
+  return new Blob(parts, { type: rec.mimeType });
+}
+async function voicePost(path, blob, pin) {
+  const r = await fetch(path, { method: "POST", headers: { Authorization: `Bearer ${token}`, ...(pin ? { "X-Pin": pin } : {}) }, body: blob });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || r.status);
+  return j;
+}
 $("enroll").onclick = async () => {
   const pin = prompt("Din PIN (for at gemme din stemme)") || "";
+  const W = $("vwiz"), dots = $("vdots"); W.hidden = false;
+  dots.replaceChildren(...VOICE_SENTENCES.map(() => document.createElement("i")));
+  let i = 0, good = 0, busy = false, closed = false;
+  const show = () => {
+    $("vstep").textContent = `Lær min stemme · ${i + 1} af ${VOICE_SENTENCES.length}`;
+    $("vinfo").textContent = "Læs sætningen højt med din normale stemme, som når du taler til Jarvis. Optagelsen stopper selv, når du holder pause.";
+    $("vsentence").textContent = VOICE_SENTENCES[i];
+    [...dots.children].forEach((d, k) => d.classList.toggle("cur", k === i));
+    $("vrec").textContent = "Start optagelse"; $("vrec").disabled = false;
+  };
+  const finish = async () => {
+    $("vsentence").textContent = ""; $("vrec").disabled = true;
+    if (good < 3) { $("vstatus").textContent = `Kun ${good} gode optagelser. Prøv igen et roligt sted.`; return; }
+    try {
+      const f = await api("/api/voiceid/finish", { method: "POST", headers: { "X-Pin": pin } });
+      $("vstep").textContent = "Færdig";
+      $("vstatus").textContent = `Din stemme er lært: ${f.samples} optagelser` + (f.removed ? ` (${f.removed} afvist, de lignede ikke de andre)` : "") +
+        `. Ensartethed ${Math.round(f.consistency * 100)} %. Tærskel sat til ${Math.round(f.threshold * 100)} %. Tryk "Test om den kender mig".`;
+    } catch (e) { $("vstatus").textContent = "Fejl: " + e.message; }
+  };
+  $("vclose").onclick = () => { closed = true; W.hidden = true; };
+  $("vskip").onclick = () => { if (busy) return; dots.children[i].classList.add("bad"); i++; i < VOICE_SENTENCES.length ? show() : finish(); };
+  $("vrec").onclick = async () => {
+    if (busy) return; busy = true; $("vrec").disabled = true; $("vrec").textContent = "Optager… tal nu";
+    $("vstatus").textContent = "";
+    try {
+      const blob = await recordUtterance((v) => ($("vlevel").style.width = Math.round(v * 100) + "%"));
+      if (closed) return;
+      $("vstatus").textContent = "Tjekker optagelsen…";
+      const j = await voicePost("/api/voiceid/enroll" + (good === 0 ? "?reset=1" : ""), blob, pin);
+      good++; dots.children[i].classList.add("ok");
+      $("vstatus").textContent = `God optagelse (${j.quality?.speech_sec ?? "?"} sek. tale).`;
+      i++; busy = false;
+      if (i < VOICE_SENTENCES.length) show(); else finish();
+    } catch (e) {
+      busy = false; $("vrec").disabled = false; $("vrec").textContent = "Prøv igen";
+      $("vstatus").textContent = "Ikke god nok: " + e.message;
+    }
+  };
+  show(); $("vstatus").textContent = "";
+};
+$("vtest").onclick = async () => {
+  toast("Sig en vilkårlig sætning nu…");
   try {
-    const stream = await voice._stream(), rec = new MediaRecorder(stream), parts = [];
-    rec.ondataavailable = (e) => parts.push(e.data); const done = new Promise((r) => (rec.onstop = r));
-    toast("Tal nu i 6 sekunder, fx: \"Jarvis, det er mig. Tænd lyset i stuen og fortæl mig vejret.\"");
-    rec.start(); await new Promise((r) => setTimeout(r, 6000)); rec.stop(); await done;
-    const r = await fetch("/api/voiceid/enroll", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Pin": pin }, body: new Blob(parts, { type: rec.mimeType }) });
-    const j = await r.json(); toast(r.ok ? `Din stemme er gemt (${j.samples} prøver). Gør det gerne 3 gange.` : "Fejl: " + (j.detail || j.error), r.ok ? "" : "warning");
-  } catch (e) { toast("Kunne ikke optage: " + e.message, "warning"); }
+    const blob = await recordUtterance(() => {});
+    const j = await voicePost("/api/voiceid/test", blob);
+    if (j.score == null) return toast("Ingen stemme lært endnu, eller for lidt tale.", "warning");
+    toast(`${j.owner ? "Det er dig" : "Den genkendte dig ikke"} (lighed ${Math.round(j.score * 100)} %, tærskel ${Math.round(j.threshold * 100)} %).`, j.owner ? "" : "warning");
+  } catch (e) { toast("Fejl: " + e.message, "warning"); }
 };
 $("vidstrict").onchange = async (e) => {
   const pin = e.target.checked ? null : prompt("Din PIN for at slå stemme-tjek fra");
@@ -421,7 +501,27 @@ function connect() {
   ws.onclose = () => setTimeout(connect, 2000);
 }
 connect();
-addMsg("jarvis", "Hvordan kan jeg hjælpe dig i dag, hr.?");
+// v0.9: velkomsten bliver sagt højt (én gang pr. opstart, ikke ved hver automatisk opdatering)
+const GREETING = "Hvordan kan jeg hjælpe dig i dag, hr.?";
+addMsg("jarvis", GREETING);
+(async function greet() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let first = true;
+  try { first = !sessionStorage.getItem("jarvis_greeted"); sessionStorage.setItem("jarvis_greeted", "1"); } catch {}
+  if (!first) return;
+  await sleep(2000);
+  for (let i = 0; i < 25; i++) {   // vent op til 25 sek. på PC'ens egen stemme (den indlæses ved opstart)
+    try { const s = await api("/api/voice/status"); if (!s.server?.ok || String(s.server.tts || "").startsWith("klar")) break; } catch { break; }
+    await sleep(1000);
+  }
+  voice.ac = voice.ac || new AudioContext();
+  try { await Promise.race([voice.ac.resume(), sleep(400)]); } catch {}
+  if (voice.ac.state === "running") return voice.speak(GREETING);
+  // browseren tillader først lyd efter et klik/tastetryk
+  const go = () => { ["pointerdown", "keydown", "touchstart"].forEach((e) => removeEventListener(e, go, true)); voice.speak(GREETING); };
+  ["pointerdown", "keydown", "touchstart"].forEach((e) => addEventListener(e, go, true));
+  toast("Klik et sted i vinduet, så siger Jarvis hej. Browseren kræver et klik, før den må afspille lyd.");
+})();
 
 // ---- HUD: ur og status ----
 function tickClock() {

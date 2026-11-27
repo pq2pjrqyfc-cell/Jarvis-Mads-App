@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import socket
+import sys
 import webbrowser
 
 import uvicorn
@@ -43,6 +45,17 @@ def main() -> None:
         for r in asyncio.run(j.assistant.router.check()) or [{"model": "-", "ok": False, "detail": "ingen modeller konfigureret"}]:
             print(f"  {'OK   ' if r['ok'] else 'FEJL '} {r['model']:<22} {r['detail']}")
         return
+    # kører Jarvis allerede (fx startet i baggrunden ved login)? Så åbn bare vinduet i stedet for at starte igen
+    try:
+        old = int((j.cfg.data_dir / "port").read_text().strip())
+        import httpx
+        if httpx.get(f"http://127.0.0.1:{old}/api/health", timeout=1.5).status_code == 200:
+            print(f"\n  Jarvis kører allerede i baggrunden. Åbner vinduet...\n")
+            if not args.no_browser:
+                _open_browser(f"http://127.0.0.1:{old}/?token={j.token}")
+            return
+    except Exception:
+        pass
     args.port = choose_port(args.host, args.port, j.cfg.data_dir / "port")
     if args.port is None:
         print("\n  Kunne ikke finde en ledig port. Genstart PC'en og prøv igen.\n")
@@ -64,12 +77,28 @@ def main() -> None:
     print("  Lokal stemme (Røst + Whisper) starter på grafikkortet..." if vs else
           "  Lokal stemmeserver er ikke installeret (bruger Piper/browser).")
     if not args.no_browser:
-        webbrowser.open(url)
+        _open_browser(url)
     try:
         uvicorn.run(create_app(j), host=args.host, port=args.port, log_level="warning")
     finally:
         if vs:
             vs.terminate()
+
+
+def _open_browser(url: str) -> None:
+    """Åbn Jarvis som eget app-vindue i Edge, hvor lyd må spille uden klik (så velkomsten kan siges højt).
+    Falder tilbage til standardbrowseren."""
+    import subprocess
+    if sys.platform.startswith("win"):
+        for exe in (os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+                    os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe")):
+            if os.path.exists(exe):
+                try:
+                    subprocess.Popen([exe, f"--app={url}", "--autoplay-policy=no-user-gesture-required"])
+                    return
+                except OSError:
+                    break
+    webbrowser.open(url)
 
 
 def _tailscale_exe() -> str | None:

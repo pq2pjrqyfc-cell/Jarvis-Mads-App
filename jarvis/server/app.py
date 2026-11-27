@@ -434,11 +434,34 @@ def create_app(j: Jarvis) -> FastAPI:
         if a.pin.digest is not None and not a.pin.verify(request.headers.get("X-Pin")):
             raise HTTPException(403, "Kræver din PIN")
         try:
-            out = await vc.enroll(await _audio(request))
+            out = await vc.enroll(await _audio(request), reset=request.query_params.get("reset") == "1")
         except Exception as e:
             raise HTTPException(400, str(e))
         a.audit.record("voiceid_enroll", samples=out.get("samples"))
         return out
+
+    @app.post("/api/voiceid/finish", dependencies=[Depends(auth)])
+    async def voice_finish(request: Request):
+        if a.pin.digest is not None and not a.pin.verify(request.headers.get("X-Pin")):
+            raise HTTPException(403, "Kræver din PIN")
+        try:
+            out = await vc.voice_finish()
+        except Exception as e:
+            raise HTTPException(400, str(e))
+        if out.get("ok") and out.get("threshold"):
+            j.settings.data["voice_id_threshold"] = out["threshold"]   # tærskel tilpasset din stemme
+            j.settings.update()
+        a.audit.record("voiceid_finish", samples=out.get("samples"), threshold=out.get("threshold"))
+        return out
+
+    @app.post("/api/voiceid/test", dependencies=[Depends(auth)])
+    async def voice_test(request: Request):
+        try:
+            r = await vc.voice_test(await _audio(request))
+        except Exception as e:
+            raise HTTPException(400, str(e))
+        sc, thr = r.get("score"), float(j.settings.get("voice_id_threshold"))
+        return {"score": sc, "threshold": thr, "owner": None if sc is None else sc >= thr, "quality": r.get("quality")}
 
     # ---------- baggrundsopgaver, påmindelser, notifikationer (Q10-Q12) ----------
     @app.get("/api/tasks", dependencies=[Depends(auth)])

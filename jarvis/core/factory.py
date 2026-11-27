@@ -98,6 +98,12 @@ def build(cfg: Config, providers=None) -> Jarvis:
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
     settings = Settings(dd)
     assistant.settings = settings
+    # Mads bad selv om $0.60/dag (27-11-2026 23:17); engangs-opdatering af den gemte værdi
+    if "budget_0.60" not in (settings.get("migrated") or []):
+        if float(settings.get("daily_budget_usd")) < 0.6:
+            settings.data["daily_budget_usd"] = 0.6
+        settings.data["migrated"] = list(settings.get("migrated") or []) + ["budget_0.60"]
+        settings.update()
     router.budget.daily_usd = float(settings.get("daily_budget_usd"))  # samlet dagsloft (Q11)
     # Mads (27-11-2026): Jarvis må selv lægge ændringer i almindelige filer ind uden at spørge
     sd.auto_enabled = lambda: bool(settings.get("selfdev_auto"))
