@@ -48,8 +48,22 @@ def tts_model():
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS
         _status["tts"] = "henter model (første gang ca. 2 GB)"
         d = snapshot_download(repo_id=TTS_REPO, allow_patterns=["*.safetensors", "*.json", "*.txt", "*.pt", "*.model"])
-        _models["tts"] = ChatterboxMultilingualTTS.from_local(d, device=_device())
-        _status["tts"] = f"klar ({_device()})"
+        m = ChatterboxMultilingualTTS.from_local(d, device=_device())
+        dt = os.environ.get("JARVIS_TTS_DTYPE", "fp32").lower()   # bf16/fp16: hurtigere sprogdel (T3) på grafikkortet
+        if dt in ("bf16", "fp16") and _device() == "cuda":
+            import torch
+            try:
+                m.t3.to(dtype=torch.bfloat16 if dt == "bf16" else torch.float16)
+                m.conds.t3.to(device="cuda")
+                with _infer():
+                    w = m.generate("Hej.", language_id="da")
+                if not torch.isfinite(w).all():
+                    raise ValueError("ugyldig lyd")
+            except Exception as e:   # tilbage til fp32, hvis det ikke virker
+                print(f"TTS {dt} virkede ikke ({e}); bruger fp32", file=sys.stderr, flush=True)
+                m.t3.to(dtype=torch.float32); dt = "fp32"
+        _models["tts"] = m
+        _status["tts"] = f"klar ({_device()}, {dt})"
     return _models["tts"]
 
 
@@ -72,15 +86,28 @@ def split_sentences(text: str, limit: int = 220) -> list[str]:
     return parts
 
 
+def _infer():
+    try:
+        import torch
+        return torch.inference_mode()
+    except Exception:
+        import contextlib
+        return contextlib.nullcontext()
+
+
 def synth(text: str, ref: Path | None) -> bytes:
     import numpy as np
     m = tts_model()
     chunks, sr = [], m.sr
+    # Referencestemmen forberedes KUN én gang (før skete det for hver sætning, hvilket gav pauser i oplæsningen)
+    if ref and ref.exists():
+        key = (str(ref), ref.stat().st_mtime)
+        if _models.get("ref_key") != key:
+            m.prepare_conditionals(str(ref))
+            _models["ref_key"] = key
     for sent in split_sentences(text):
-        kw = {"language_id": "da"}
-        if ref and ref.exists():
-            kw["audio_prompt_path"] = str(ref)
-        wav = m.generate(sent, **kw)
+        with _infer():
+            wav = m.generate(sent, language_id="da")
         a = wav.squeeze().detach().cpu().numpy().astype("float32")
         chunks += [a, np.zeros(int(sr * 0.18), dtype="float32")]
     a = np.concatenate(chunks) if chunks else np.zeros(1, dtype="float32")

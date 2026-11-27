@@ -154,12 +154,36 @@ export class Voice {
     let played = 0;
     if (this.tts && parts.length) {
       try {
-        let next = this.tts(parts[0]);
-        for (let i = 0; i < parts.length; i++) {
-          const buf = await next;
+        // Flydende oplæsning (v0.9): hold altid 2 bidder i kø hos stemmeserveren, og mål hvor hurtigt den
+        // laver lyd. Er den langsommere end oplæsningen, venter vi lidt ekstra i starten (i stedet for at
+        // stoppe midt i teksten), så resten altid er klar i tide.
+        const t0 = performance.now(), q = [];
+        const want = (i) => { while (q.length <= Math.min(i + 2, parts.length - 1)) q.push(this.tts(parts[q.length]).catch(() => null)); };
+        want(0);
+          for (let i = 0; i < parts.length; i++) {
+          want(i);
+          const buf = await q[i];
           if (id !== this.speakId) return;            // et nyt svar har taget over
           if (!buf) break;
-          next = i + 1 < parts.length ? this.tts(parts[i + 1]).catch(() => null) : null;
+          if (i === 0 && parts.length > 1) {
+            const dur = wavSeconds(buf), synth = (performance.now() - t0) / 1000;
+            if (dur > 0.1) {
+              // Bid k er klar efter sum(syntese af bid 0..k) og skal spilles efter sum(lyd af bid 0..k-1).
+              // Start så sent, at det gælder for ALLE bidder (+ lidt margin), i stedet for at stoppe undervejs.
+              const rtf = (synth / dur) * 1.05, spc = dur / parts[0].length;
+              let cumLen = parts[0].length, worst = 0;
+              for (let k = 1; k < parts.length; k++) {
+                const readyAt = rtf * spc * (cumLen + parts[k].length);   // fra start af syntesen
+                const playAt = synth + spc * cumLen;                       // hvis vi starter nu
+                worst = Math.max(worst, readyAt - playAt);
+                cumLen += parts[k].length;
+              }
+              const lead = worst > 0 ? worst + 0.25 : 0;
+              this.lastRtf = rtf;
+              if (lead > 0) await new Promise((r) => setTimeout(r, Math.min(lead, 4) * 1000));
+              if (id !== this.speakId) return;
+            }
+          }
           await this._play(buf);
           if (id !== this.speakId) return;
           played++;
@@ -242,6 +266,14 @@ export class Voice {
 
 // ---------- opdeling i talebidder ----------
 // Første bid er kort (hurtig start), de næste samles til ca. 220 tegn (færre pauser og kald).
+// varighed af en WAV-fil ud fra headeren (sekunder)
+export function wavSeconds(buf) {
+  try {
+    const v = new DataView(buf), byteRate = v.getUint32(28, true);
+    return byteRate > 0 ? (buf.byteLength - 44) / byteRate : 0;
+  } catch { return 0; }
+}
+
 export function speechChunks(text) {
   const clean = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/[*_#`>]/g, "").replace(/\s+/g, " ").trim();
   if (!clean) return [];
@@ -251,9 +283,23 @@ export function speechChunks(text) {
     const k = first.indexOf(",", 25);
     if (k > 0 && k < first.length - 10) { sents.unshift(first.slice(k + 1).trim()); first = first.slice(0, k + 1); }
   }
-  const out = [first]; let cur = "";
+  // lange sætninger deles ved komma, så bidderne bliver små og ensartede (pauser falder ved komma/punktum)
+  const fine = [];
   for (const s of sents) {
-    const lim = out.length === 1 ? 110 : 220;   // bid 2 kort, så den er klar før bid 1 er læst op
+    if (s.length <= 110) { fine.push(s); continue; }
+    let rest = s;
+    while (rest.length > 110) {
+      const k = rest.lastIndexOf(",", 100), cut = k > 35 ? k + 1 : -1;
+      if (cut < 0) break;
+      fine.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim();
+    }
+    if (rest) fine.push(rest);
+  }
+  const out = [first]; let cur = "";
+  for (const s of fine) {
+    // ens, korte bidder (ca. én sætning): så er næste bid altid klar, før den forrige er læst op,
+    // når stemmen er lige så hurtig som oplæsningen. Voksende bidder gav pauser midt i teksten (v0.9).
+    const lim = Math.max(70, Math.min(130, out[out.length - 1].length * 1.6));
     if (cur && cur.length + s.length > lim) { out.push(cur); cur = s; } else cur = cur ? cur + " " + s : s;
   }
   if (cur) out.push(cur);

@@ -8,7 +8,7 @@ def test_mic_is_deaf_while_and_just_after_speaking():
     assert "_deaf()" in JS and "_startTalk(text)" in JS and "this._endTalk()" in JS
     # speak() gør mikrofonen døv, før stemmen overhovedet hentes
     speak = JS[JS.index("async speak(text)"):JS.index("async _play(buf)")]
-    assert speak.index("_startTalk") < speak.index("this.tts(parts[0])")
+    assert speak.index("_startTalk") < speak.index("this.tts(parts[")
 
 
 def test_both_listen_modes_ignore_own_voice():
