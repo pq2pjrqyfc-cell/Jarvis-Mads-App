@@ -66,6 +66,7 @@ class TaskManager:
         self._lock = threading.Lock()
         self.tasks: dict[str, dict] = self._load()
         self._running: dict[str, asyncio.Task] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None   # serverens løkke (så opgaver kan startes fra tråde)
         for t in self.tasks.values():  # Jarvis blev lukket midt i en opgave
             if t["status"] in ("running", "queued"):
                 t["status"] = "interrupted"
@@ -88,8 +89,43 @@ class TaskManager:
     def public(self, t: dict) -> dict:
         return {k: v for k, v in t.items() if k != "messages"}
 
+    def _reconcile(self) -> None:
+        """En opgave markeret 'kører' uden et levende job (fx efter en fejl ved start) er i virkeligheden afbrudt."""
+        changed = False
+        for t in self.tasks.values():
+            job = self._running.get(t["id"])
+            if t["status"] in ("running", "queued") and (job is None or job.done()):
+                t["status"], t["updated"], changed = "interrupted", time.time(), True
+                t["result"] = t.get("result") or "Opgaven stoppede uventet. Tryk Genoptag for at fortsætte."
+        if changed:
+            self._save()
+
     def list(self) -> list[dict]:
+        self._reconcile()
         return [self.public(t) for t in sorted(self.tasks.values(), key=lambda t: -t["created"])]
+
+    def delete(self, task_id: str) -> dict:
+        t = self.tasks.get(task_id)
+        if not t:
+            raise KeyError("Opgaven findes ikke")
+        if t["status"] in ("running", "queued"):
+            raise RuntimeError("Stop opgaven, før du sletter den")
+        self.tasks.pop(task_id)
+        self._save()
+        return {"ok": True}
+
+    def clear_finished(self) -> dict:
+        gone = [k for k, t in self.tasks.items() if t["status"] in ("done", "cancelled")]
+        for k in gone:
+            self.tasks.pop(k)
+        self._save()
+        return {"removed": len(gone)}
+
+    def retry(self, task_id: str) -> dict:
+        t = self.tasks.get(task_id)
+        if not t:
+            raise KeyError("Opgaven findes ikke")
+        return self.start(t["goal"])
 
     # ---------- styring ----------
     def start(self, goal: str, context: list[dict] | None = None, messages: list[dict] | None = None) -> dict:
@@ -134,9 +170,27 @@ class TaskManager:
 
     def _spawn(self, task_id: str) -> None:
         t = self.tasks[task_id]
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            self._loop = loop
+            job = loop.create_task(self._run(task_id))
+        elif self._loop is not None and self._loop.is_running():
+            # kaldt fra en tråd (fx en almindelig FastAPI-rute): kør på serverens løkke
+            fut = asyncio.run_coroutine_threadsafe(self._make_task(task_id), self._loop)
+            job = fut.result(timeout=5)
+        else:
+            t["status"], t["updated"] = "interrupted", time.time()
+            self._save()
+            raise RuntimeError("Jarvis kunne ikke starte opgaven lige nu. Prøv igen om et øjeblik.")
         t["status"], t["updated"] = "running", time.time()
+        self._running[task_id] = job
         self._save()
-        self._running[task_id] = asyncio.get_event_loop().create_task(self._run(task_id))
+
+    async def _make_task(self, task_id: str) -> asyncio.Task:
+        return asyncio.get_running_loop().create_task(self._run(task_id))
 
     async def _checkpoint(self, t: dict, name: str, result: Any, msgs: list[dict]) -> None:
         ok = not (isinstance(result, dict) and "error" in result)

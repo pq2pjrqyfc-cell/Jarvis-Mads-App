@@ -376,18 +376,61 @@ function li(text, cls = "", buttons = []) {
   for (const [label, fn] of buttons) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; bx.append(b); }
   l.append(sp, bx); return l;
 }
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  return s < 60 ? "lige nu" : s < 3600 ? `for ${Math.round(s / 60)} min. siden` : s < 86400 ? `for ${Math.round(s / 3600)} t. siden`
+    : new Date(ts * 1000).toLocaleDateString("da-DK", { day: "numeric", month: "short" });
+}
+const ACTIVE = ["running", "queued", "waiting_approval"];
+async function taskAction(id, action, ok) {
+  try { await api(`/api/tasks/${id}/${action}`, { method: "POST" }); if (ok) toast(ok); }
+  catch (err) { toast("Fejl: " + err.message, "warning"); }
+  loadTasks();
+}
+function renderTasks(tasks) {
+  const tl = $("tasklist"); tl.innerHTML = "";
+  $("taskclear").hidden = !tasks.some(t => ["done", "cancelled"].includes(t.status));
+  if (!tasks.length) { tl.innerHTML = "<li><small>Ingen opgaver endnu. Skriv en opgave ovenfor, eller bed Jarvis om noget stort i chatten.</small></li>"; return; }
+  for (const t of tasks.slice(0, 20)) {
+    const l = document.createElement("li"); l.className = "task st-" + t.status;
+    const main = document.createElement("div"); main.className = "tmain";
+    const goal = document.createElement("div"); goal.className = "tgoal"; goal.textContent = t.goal.split("\n")[0].slice(0, 160);
+    const meta = document.createElement("div"); meta.className = "tmeta";
+    const chip = document.createElement("span"); chip.className = "tstatus"; chip.textContent = STATUS[t.status] || t.status;
+    if (t.status === "running") chip.classList.add("pulse");
+    const fails = t.steps.filter(s => s.ok === false).length;
+    meta.append(chip, ` ${t.steps.length} trin${fails ? ` (${fails} fejlede)` : ""} · ${ago(t.updated || t.created)}${t.model ? " · " + t.model : ""}`);
+    main.append(goal, meta);
+    if (t.status === "waiting_approval") {
+      const w = document.createElement("div"); w.className = "tnote"; w.textContent = "Venter på din godkendelse i chatten (" + (t.steps.at(-1)?.tool || "") + ").";
+      main.append(w);
+    }
+    if (t.result && ["failed", "interrupted", "cancelled"].includes(t.status)) {
+      const w = document.createElement("div"); w.className = "tnote"; w.textContent = t.result.slice(0, 220); main.append(w);
+    }
+    if (t.steps.length) {
+      const d = document.createElement("details"); const s = document.createElement("summary"); s.textContent = "Vis trin";
+      const ol = document.createElement("ol");
+      for (const st of t.steps) { const i = document.createElement("li"); i.textContent = `${st.ok === false ? "✗" : st.ok === null ? "…" : "✓"} ${st.tool}`; ol.append(i); }
+      d.append(s, ol); main.append(d);
+    }
+    const bx = document.createElement("span"); bx.className = "btns";
+    const btn = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; bx.append(b); };
+    if (t.result && t.status === "done") btn("Resultat", () => { addMsg("jarvis", `Opgave: ${t.goal}\n\n${t.result}`); document.querySelector("[data-tab=chat]").click(); });
+    if (["interrupted", "failed"].includes(t.status)) btn("Genoptag", () => taskAction(t.id, "resume", "Opgaven fortsætter fra sidste trin."));
+    if (ACTIVE.includes(t.status)) btn("Stop", () => taskAction(t.id, "cancel"));
+    if (!ACTIVE.includes(t.status)) btn("Kør igen", () => taskAction(t.id, "retry", "Opgaven er startet forfra."));
+    if (!["running", "queued"].includes(t.status)) btn("Slet", () => taskAction(t.id, "delete"));
+    l.append(main, bx); tl.append(l);
+  }
+  clearTimeout(window._taskPoll);  // opdatér af sig selv, mens noget kører og fanen er åben
+  if (tasks.some(t => ACTIVE.includes(t.status)) && $("tab-tasks").classList.contains("active"))
+    window._taskPoll = setTimeout(loadTasks, 3000);
+}
 async function loadTasks() {
   try {
     const [tasks, rems, notes] = await Promise.all([api("/api/tasks"), api("/api/reminders"), api("/api/notifications")]);
-    const tl = $("tasklist"); tl.innerHTML = "";
-    if (!tasks.length) tl.innerHTML = "<li><small>Ingen opgaver endnu. Bed Jarvis om noget stort, eller skriv det ovenfor.</small></li>";
-    for (const t of tasks.slice(0, 15)) {
-      const btns = [];
-      if (["interrupted", "failed"].includes(t.status)) btns.push(["Genoptag", async () => { await api(`/api/tasks/${t.id}/resume`, { method: "POST" }); loadTasks(); }]);
-      if (["running", "queued", "waiting_approval"].includes(t.status)) btns.push(["Stop", async () => { await api(`/api/tasks/${t.id}/cancel`, { method: "POST" }); loadTasks(); }]);
-      if (t.result) btns.push(["Resultat", () => { addMsg("jarvis", `Opgave: ${t.goal}\n\n${t.result}`); document.querySelector("[data-tab=chat]").click(); }]);
-      tl.append(li(`${t.goal.slice(0, 80)} · ${STATUS[t.status] || t.status} · ${t.steps.length} trin`, "st-" + t.status, btns));
-    }
+    renderTasks(tasks);
     const rl = $("remlist"); rl.innerHTML = "";
     if (!rems.length) rl.innerHTML = "<li><small>Ingen påmindelser</small></li>";
     for (const r of rems) rl.append(li(`${r.at} · ${r.text}`, "", [["Slet", async () => { await api(`/api/reminders/${r.id}`, { method: "DELETE" }); loadTasks(); }]]));
@@ -398,10 +441,17 @@ async function loadTasks() {
     unreadCount = 0; $("unread").hidden = true;
   } catch (e) { console.warn(e); }
 }
+$("taskclear").onclick = async () => {
+  try { const r = await api("/api/tasks/clear", { method: "POST" }); toast(`Ryddede ${r.removed} færdige opgaver.`); } catch (err) { toast("Fejl: " + err.message, "warning"); }
+  loadTasks();
+};
 $("taskform").onsubmit = async (e) => {
-  e.preventDefault(); const g = $("taskgoal").value.trim(); if (!g) return;
+  e.preventDefault(); const g = $("taskgoal").value.trim();
+  if (g.length < 6) { toast("Beskriv opgaven lidt mere, fx: find de 3 bedste robotstøvsugere under 3000 kr.", "warning"); return; }
+  const sb = e.target.querySelector("button"); sb.disabled = true;
   try { await api("/api/tasks", { method: "POST", body: JSON.stringify({ goal: g }) }); $("taskgoal").value = ""; toast("Opgaven kører i baggrunden. Du får besked, når den er færdig."); loadTasks(); }
   catch (err) { toast("Fejl: " + err.message, "warning"); }
+  finally { sb.disabled = false; }
 };
 $("remform").onsubmit = async (e) => {
   e.preventDefault();

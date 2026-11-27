@@ -110,7 +110,8 @@ class ModelRouter:
         return s
 
     def candidates(self, task: TaskProfile, override: str | None = None) -> list[ModelSpec]:
-        avail = [m for m in self.models if m.provider in self.providers and self.providers[m.provider].available()]
+        avail = [m for m in self.models if m.provider in self.providers and self.providers[m.provider].available()
+                 and getattr(self.providers[m.provider], "has_model", lambda _m: True)(m.model)]
         if override:
             chosen = [m for m in avail if m.id == override]
             if chosen:

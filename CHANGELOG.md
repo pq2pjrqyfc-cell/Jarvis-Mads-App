@@ -1,5 +1,20 @@
 # Ændringslog
 
+## v1.1.0 – Opgaver rettet, skills, flere værktøjer og modeller
+- FEJL RETTET: "Start" i Opgaver-fanen fejlede altid ("There is no current event loop") og efterlod en opgave,
+  der stod som "arbejder" for evigt (og efter 3 af dem kunne ingen nye opgaver startes). Opgaver startes nu på
+  serverens løkke, og hængende opgaver vises som "afbrudt" med Genoptag.
+- Opgaver-fanen: statusmærke, tid, model, antal fejlede trin, "Vis trin", Kør igen, Slet, "Ryd færdige",
+  opdaterer selv mens noget kører, og forklarer hvad der venter på godkendelse.
+- Skills (agentskills/SKILL.md-format, som OpenJarvis/Claude): skills/ med python-expert, app-development,
+  web-development, self-improvement, hud-design og deep-research. Den passende skill lægges automatisk i prompten.
+  Nye værktøjer skill_list, skill_read, skill_create (Jarvis kan selv lære nye færdigheder; blokeret efter indhold udefra).
+- 16 nye værktøjer: calculate, unit_convert, date_calc, weather, currency_convert, wikipedia, news_headlines,
+  clipboard_read/write, system_stats, process_list, password_generate, random_pick, text_stats, qr_code, python_run.
+- 9 nye modeller: lokale qwen3:8b, qwen2.5-coder:7b, deepseek-r1:8b, llama3.2:3b (bruges kun hvis hentet),
+  gemini flash-lite, gpt-5-nano, samt stærke reserver gemini pro, gpt-5 og Claude Opus (tier 3, inden for budgettet).
+  Nye modeller fra eksempelfilen kommer automatisk med i config/jarvis.yaml (slå fra med auto_add_models: false).
+
 ## v1.0.0 – Jarvis som skrivebordsprogram
 - Ny `Jarvis.exe` (jarvis/desktopapp): eget vindue (Edge WebView2 via pywebview), ikon i proceslinjen og ved uret (pystray).
   Krydset skjuler vinduet, Jarvis kører videre (telefonen virker). Bakkemenu: Åbn, Åbn i browser, Genstart, Luk vinduet, Afslut helt.

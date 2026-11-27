@@ -480,7 +480,7 @@ def create_app(j: Jarvis) -> FastAPI:
         return j.tasks.list()
 
     @app.post("/api/tasks", dependencies=[Depends(auth)])
-    def tasks_start(body: TaskIn):
+    async def tasks_start(body: TaskIn):  # async: opgaven skal startes på serverens løkke
         if a.policy.kill_switch:
             raise HTTPException(423, "Jarvis er på nødstop")
         try:
@@ -488,9 +488,19 @@ def create_app(j: Jarvis) -> FastAPI:
         except (ValueError, RuntimeError) as e:
             raise HTTPException(400, str(e))
 
+    @app.post("/api/tasks/clear", dependencies=[Depends(auth)])
+    async def tasks_clear():
+        return j.tasks.clear_finished()
+
     @app.post("/api/tasks/{task_id}/{action}", dependencies=[Depends(auth)])
-    def tasks_action(task_id: str, action: str):
+    async def tasks_action(task_id: str, action: str):
         try:
+            if action == "retry":
+                if a.policy.kill_switch:
+                    raise HTTPException(423, "Jarvis er på nødstop")
+                return j.tasks.retry(task_id)
+            if action == "delete":
+                return j.tasks.delete(task_id)
             if action == "resume":
                 if a.policy.kill_switch:
                     raise HTTPException(423, "Jarvis er på nødstop")

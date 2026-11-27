@@ -113,6 +113,7 @@ class OllamaProvider:
         self.base = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
         self._ok: bool = False
         self._checked: float = 0.0
+        self._models: set[str] = set()
 
     def available(self) -> bool:
         # Gen-tjek hvert 30. sekund, så Ollama opdages hvis det startes efter Jarvis.
@@ -120,10 +121,18 @@ class OllamaProvider:
         if time.time() - self._checked > 30:
             self._checked = time.time()
             try:
-                self._ok = httpx.get(f"{self.base}/api/tags", timeout=0.5).status_code == 200
+                r = httpx.get(f"{self.base}/api/tags", timeout=0.5)
+                self._ok = r.status_code == 200
+                self._models = {m.get("name", "") for m in r.json().get("models", [])} if self._ok else set()
             except Exception:
                 self._ok = False
         return self._ok
+
+    def has_model(self, model: str) -> bool:
+        """Er modellen hentet (ollama pull)? Ukendt liste -> antag ja, så vi ikke udelukker noget ved en fejl."""
+        if not self._models:
+            return True
+        return model in self._models or f"{model}:latest" in self._models
 
     async def complete(self, system, messages, model, max_tokens=800) -> Completion:
         async with httpx.AsyncClient(timeout=120) as c:

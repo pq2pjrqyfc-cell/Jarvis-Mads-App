@@ -105,6 +105,11 @@ def build(cfg: Config, providers=None) -> Jarvis:
     cc_mod.register(tools, cc)
     from ..tools import doctor as doctor_mod
     doctor_mod.register(tools, assistant, dd, Path(__file__).resolve().parents[2])
+    from ..tools import extras as extras_mod
+    from .. import skills as skills_mod
+    extras_mod.register(tools, Path(__file__).resolve().parents[2])
+    assistant.skills = skills_mod.SkillLibrary(dd / "skills")
+    skills_mod.register(tools, assistant.skills)
     # Mads bad selv om $0.60/dag (27-11-2026 23:17); engangs-opdatering af den gemte værdi
     if "budget_0.60" not in (settings.get("migrated") or []):
         if float(settings.get("daily_budget_usd")) < 0.6:

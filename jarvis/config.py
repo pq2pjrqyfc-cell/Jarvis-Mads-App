@@ -76,6 +76,15 @@ def load_config(path: Path | None = None, data_dir: Path | None = None) -> Confi
     load_secrets_file()
     path = path or (DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else EXAMPLE_CONFIG)
     raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if path != EXAMPLE_CONFIG and raw.get("auto_add_models", True) and EXAMPLE_CONFIG.exists():
+        # nye modeller fra eksempelfilen kommer automatisk med (egne indstillinger for eksisterende id'er bevares)
+        ex = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8")) or {}
+        have = {m.get("id") for m in raw.get("models") or []}
+        extra = [m for m in ex.get("models") or [] if m.get("id") not in have]
+        if extra and raw.get("models"):
+            off = [m for m in raw["models"] if m.get("provider") == "offline"]
+            raw["models"] = [m for m in raw["models"] if m.get("provider") != "offline"] + \
+                [m for m in extra if m.get("provider") != "offline"] + off
     dd = Path(data_dir or os.environ.get("JARVIS_DATA_DIR") or raw.get("data_dir", "data"))
     if not dd.is_absolute():
         dd = ROOT / dd

@@ -87,6 +87,7 @@ class Assistant:
         self.pending: dict[str, PendingApproval] = {}
         self.settings = None          # sættes af factory (statusniveau)
         self.tasks = None             # sættes af factory (baggrundsopgaver)
+        self.skills = None            # SkillLibrary (sættes af factory)
         self.approval_hooks: list = []  # kaldes efter en godkendt handling er udført (fx baggrundsopgaver)
         # Faste kommandoer uden AI-model (fx "sluk lyset i stuen"): hurtige, gratis og kan ikke "lade som om".
         # Hver intent: async funktion(tekst) -> (værktøj, args, svar-funktion) eller None.
@@ -186,8 +187,9 @@ class Assistant:
         now = _dt.datetime.now().strftime("%A %d-%m-%Y kl. %H:%M")
         level = self.settings.get("status_level") if self.settings else "normal"
         style = {"stille": "Svar meget kort.", "detaljeret": "Giv gerne detaljer og forklar hvad du gør."}.get(level, "")
+        skills = self.skills.prompt_for(text) if self.skills else ""
         return (system_prompt(self.cfg.owner, self.tools.describe(), self.memory.context_for(text))
-                + f"\nAktuel tid: {now}. {style}" + (f"\n{extra}" if extra else ""))
+                + f"\nAktuel tid: {now}. {style}" + (f"\n{skills}" if skills else "") + (f"\n{extra}" if extra else ""))
 
     async def run_loop(self, sysp: str, msgs: list[dict], task, override: str | None = None,
                        max_steps: int = MAX_TOOL_STEPS, on_step=None) -> dict:

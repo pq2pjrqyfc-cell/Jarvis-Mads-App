@@ -127,3 +127,20 @@ select { background:#020b12; border:1px solid var(--line); color:var(--text); bo
 .chip { background:rgba(0,40,60,.35); border:1px solid var(--cyan); color:var(--cyan); border-radius:16px; padding:6px 12px;
   font:500 13px var(--hud); letter-spacing:.04em; cursor:pointer; }
 .chip:hover { background:rgba(34,211,255,.15); }
+
+/* Opgaver (v1.1) */
+.list li.task { align-items:flex-start; }
+.task .tmain { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.task .tgoal { color:var(--text, #d8f6ff); overflow-wrap:anywhere; }
+.task .tmeta { color:var(--dim); font-size:11px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.task .tstatus { border:1px solid currentColor; border-radius:10px; padding:0 7px; font-size:11px; }
+.task.st-running .tstatus, .task.st-queued .tstatus { color:#7fe3ff; }
+.task.st-done .tstatus { color:#5fe0a0; } .task.st-cancelled .tstatus { color:var(--dim); }
+.task.st-failed .tstatus, .task.st-interrupted .tstatus { color:#ff9b3d; } .task.st-waiting_approval .tstatus { color:#ffd84d; }
+.task .tnote { font-size:11px; color:#ffcf8a; }
+.task details { font-size:11px; color:var(--dim); } .task details ol { margin:4px 0 0 18px; padding:0; }
+.task .pulse { animation:tpulse 1.4s ease-in-out infinite; }
+@keyframes tpulse { 50% { opacity:.45; } }
+@media (prefers-reduced-motion: reduce) { .task .pulse { animation:none; } }
+button.mini { font-size:11px; padding:2px 8px; margin-left:8px; vertical-align:middle; }
+.task details li { border:0; padding:0; display:list-item; border-radius:0; }
