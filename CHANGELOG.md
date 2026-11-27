@@ -1,5 +1,16 @@
 # Ændringslog
 
+## v0.4 (2026-11-27): gennemgang af Q1-Q20
+Se `docs/STATUS_Q1_Q20.md` for status pr. krav.
+- Web-research (web_search, web_read) uden nøgle; lokale adresser blokeret.
+- Filer (list/søg/læs/skriv) kun i brugerens mapper, .bak før overskrivning, Jarvis' data beskyttet.
+- Computer: open_app (fast liste), open_url, open_file, system_info.
+- Baggrundsopgaver med checkpoints, pause ved godkendelse, genoptag efter genstart (fanen "Opgaver").
+- Påmindelser, morgenbriefing, notifikationer (alle enheder + skrivebord), statusniveau stille/normal/detaljeret.
+- Daglig backup (14 gemmes), integrationer kan slås til/fra (til igen kræver PIN), forbrug pr. model.
+- E-mail (IMAP/SMTP) og kalender (iCal) aktiveres via secrets.env.
+- Fælles agent-løkke for chat og baggrundsopgaver; aktuel tid i systemprompten.
+
 ## v0.3 (2026-11-27)
 - Philips Hue direkte via Hue Bridge (uden Home Assistant): "Forbind Hue" under System, parring med knaptryk,
   værktøjerne hue_status, hue_light (rum/lampe/alle, tænd/sluk, lysstyrke, farve) og hue_scene.

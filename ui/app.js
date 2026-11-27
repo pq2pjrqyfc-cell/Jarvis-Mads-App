@@ -73,7 +73,7 @@ function askApproval(p) {
 document.querySelectorAll(".tab").forEach((b) => b.onclick = () => {
   document.querySelectorAll(".tab, .tabpane").forEach((x) => x.classList.remove("active"));
   b.classList.add("active"); $("tab-" + b.dataset.tab).classList.add("active");
-  if (b.dataset.tab === "memory") loadMemory(); if (b.dataset.tab === "system") loadSystem();
+  if (b.dataset.tab === "memory") loadMemory(); if (b.dataset.tab === "system") loadSystem(); if (b.dataset.tab === "tasks") loadTasks();
 });
 
 async function loadMemory(q = "") {
@@ -116,7 +116,9 @@ async function loadSystem() {
     $("bridge").textContent = `Udbakke: ${ob.count} besked(er) venter på at blive sendt fra iPhonen. ` +
       `Auto-svar til: ${br.auto_reply.join(", ") || "ingen"}. Stående tilladelse til at sende: ${br.send_message_granted ? "ja" : "nej"}.`;
   } catch {}
-  loadHue();
+  loadHue(); loadSettings();
+  const bm = Object.entries(b.by_model || {}).filter(([, v]) => v > 0).map(([k, v]) => `${k} $${v.toFixed(4)}`).join(", ");
+  if (bm) { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = "Forbrug pr. model"; dd.textContent = bm; dd.style.margin = 0; $("sys").append(dt, dd); }
   $("audit").innerHTML = "";
   for (const e of a.entries.reverse()) { const li = document.createElement("li"); li.textContent = `${new Date(e.ts * 1000).toLocaleTimeString("da-DK")} ${e.event} ${JSON.stringify(e.data)}`; $("audit").append(li); }
 }
@@ -138,6 +140,87 @@ $("autoreply").onclick = async () => {
     toast(names.length ? "Auto-svar slået til for: " + names.join(", ") : "Auto-svar slået fra."); loadSystem();
   } catch (e) { toast("Fejl: " + e.message, "warning"); }
 };
+// ---- opgaver, påmindelser, notifikationer (Q10-Q12) ----
+const STATUS = { queued: "i kø", running: "arbejder…", done: "færdig", failed: "ikke færdig", interrupted: "afbrudt",
+  waiting_approval: "venter på dig", cancelled: "stoppet" };
+function li(text, cls = "", buttons = []) {
+  const l = document.createElement("li"), sp = document.createElement("span"); sp.textContent = text; if (cls) sp.className = cls;
+  const bx = document.createElement("span"); bx.className = "btns";
+  for (const [label, fn] of buttons) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; bx.append(b); }
+  l.append(sp, bx); return l;
+}
+async function loadTasks() {
+  try {
+    const [tasks, rems, notes] = await Promise.all([api("/api/tasks"), api("/api/reminders"), api("/api/notifications")]);
+    const tl = $("tasklist"); tl.innerHTML = "";
+    if (!tasks.length) tl.innerHTML = "<li><small>Ingen opgaver endnu. Bed Jarvis om noget stort, eller skriv det ovenfor.</small></li>";
+    for (const t of tasks.slice(0, 15)) {
+      const btns = [];
+      if (["interrupted", "failed"].includes(t.status)) btns.push(["Genoptag", async () => { await api(`/api/tasks/${t.id}/resume`, { method: "POST" }); loadTasks(); }]);
+      if (["running", "queued", "waiting_approval"].includes(t.status)) btns.push(["Stop", async () => { await api(`/api/tasks/${t.id}/cancel`, { method: "POST" }); loadTasks(); }]);
+      if (t.result) btns.push(["Resultat", () => { addMsg("jarvis", `Opgave: ${t.goal}\n\n${t.result}`); document.querySelector("[data-tab=chat]").click(); }]);
+      tl.append(li(`${t.goal.slice(0, 80)} · ${STATUS[t.status] || t.status} · ${t.steps.length} trin`, "st-" + t.status, btns));
+    }
+    const rl = $("remlist"); rl.innerHTML = "";
+    if (!rems.length) rl.innerHTML = "<li><small>Ingen påmindelser</small></li>";
+    for (const r of rems) rl.append(li(`${r.at} · ${r.text}`, "", [["Slet", async () => { await api(`/api/reminders/${r.id}`, { method: "DELETE" }); loadTasks(); }]]));
+    const nl = $("notelist"); nl.innerHTML = "";
+    for (const n of notes.items.slice(0, 20)) nl.append(li(`${new Date(n.ts * 1000).toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" })} · ${n.text}`));
+    if (!notes.items.length) nl.innerHTML = "<li><small>Ingen notifikationer</small></li>";
+    if (notes.unread) await api("/api/notifications/read", { method: "POST" });
+    unreadCount = 0; $("unread").hidden = true;
+  } catch (e) { console.warn(e); }
+}
+$("taskform").onsubmit = async (e) => {
+  e.preventDefault(); const g = $("taskgoal").value.trim(); if (!g) return;
+  try { await api("/api/tasks", { method: "POST", body: JSON.stringify({ goal: g }) }); $("taskgoal").value = ""; toast("Opgaven kører i baggrunden. Du får besked, når den er færdig."); loadTasks(); }
+  catch (err) { toast("Fejl: " + err.message, "warning"); }
+};
+$("remform").onsubmit = async (e) => {
+  e.preventDefault();
+  try { const r = await api("/api/reminders", { method: "POST", body: JSON.stringify({ when: $("remwhen").value, text: $("remtext").value }) });
+    $("remwhen").value = ""; $("remtext").value = ""; toast(`Påmindelse sat til ${r.at}.`); loadTasks(); }
+  catch (err) { toast("Fejl: " + err.message, "warning"); }
+};
+let unreadCount = 0;
+function onNotification(m) {
+  toast(m.text, m.level);
+  if ($("tab-tasks").classList.contains("active")) loadTasks();
+  else { unreadCount++; $("unread").textContent = unreadCount; $("unread").hidden = false; }
+  try {
+    if (document.hidden && "Notification" in window && Notification.permission === "granted" && m.priority !== "detail")
+      new Notification("Jarvis", { body: m.text.slice(0, 200) });
+  } catch {}
+  if (m.priority === "important" && $("speak").checked && voice.speak) voice.speak(m.text.slice(0, 300));
+}
+$("notifyperm").onclick = async () => {
+  if (!("Notification" in window)) return toast("Denne browser understøtter ikke notifikationer.", "warning");
+  if (!window.isSecureContext) return toast("Skrivebordsnotifikationer virker kun på PC'en selv (adressen 127.0.0.1).", "warning");
+  const p = await Notification.requestPermission(); toast(p === "granted" ? "Notifikationer slået til." : "Notifikationer blev ikke tilladt.");
+};
+
+// ---- indstillinger, integrationer, backup (Q10, Q17, Q18) ----
+async function loadSettings() {
+  try {
+    const [st, integ, bk] = await Promise.all([api("/api/settings"), api("/api/integrations"), api("/api/backups")]);
+    $("level").value = st.status_level; $("brieftime").value = st.briefing_time || ""; $("briefon").checked = !!st.briefing;
+    const ul = $("integ"); ul.innerHTML = "";
+    for (const i of integ) ul.append(li(`${i.enabled ? "✓" : "✕"} ${i.name} (${i.tools.join(", ")})`, i.enabled ? "" : "st-failed", [[i.enabled ? "Slå fra" : "Slå til", async () => {
+      const pin = i.enabled ? null : prompt("PIN for at slå integrationen til igen (tom hvis ingen PIN)");
+      try { await api("/api/security/integration", { method: "POST", body: JSON.stringify({ name: i.name, enabled: !i.enabled, pin }) }); loadSettings(); }
+      catch (e) { toast("Fejl: " + e.message, "warning"); }
+    }]]));
+    $("backupinfo").textContent = bk.length ? `Seneste backup: ${bk[0].name} (${bk.length} gemt, de 14 nyeste beholdes)` : "Ingen backup endnu.";
+  } catch (e) { console.warn(e); }
+}
+async function saveSettings(patch) {
+  try { await api("/api/settings", { method: "POST", body: JSON.stringify(patch) }); toast("Gemt."); } catch (e) { toast("Fejl: " + e.message, "warning"); }
+}
+$("level").onchange = () => saveSettings({ status_level: $("level").value });
+$("brieftime").onchange = () => saveSettings({ briefing_time: $("brieftime").value });
+$("briefon").onchange = () => saveSettings({ briefing: $("briefon").checked });
+$("backup").onclick = async () => { const r = await api("/api/backups", { method: "POST" }); toast("Backup gemt: " + r.name); loadSettings(); };
+
 // ---- Philips Hue ----
 let huePaired = false;
 async function loadHue() {
@@ -192,7 +275,7 @@ $("setpin").onclick = async () => {
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${encodeURIComponent(token)}`);
   ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.kind === "state") { serverState = m.state; if (!voice.busy) showState(m.state); }
-    if (m.kind === "notification") toast(m.text, m.level); };
+    if (m.kind === "notification") onNotification(m); };
   ws.onclose = () => setTimeout(connect, 2000);
 }
 connect();

@@ -29,7 +29,7 @@ from ..tools.registry import ToolRegistry
 
 log = logging.getLogger("jarvis.core")
 _TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
-MAX_TOOL_STEPS = 4
+MAX_TOOL_STEPS = 6
 MAX_INPUT_CHARS = 8000
 APPROVAL_TTL_S = 15 * 60
 
@@ -60,6 +60,8 @@ class Assistant:
         self.policy, self.audit, self.bus, self.pin = policy, audit, bus, pin
         self.history: list[dict] = []
         self.pending: dict[str, PendingApproval] = {}
+        self.settings = None          # sættes af factory (statusniveau)
+        self.approval_hooks: list = []  # kaldes efter en godkendt handling er udført (fx baggrundsopgaver)
 
     # ---------- lokale kommandoer ----------
     def _local_command(self, text: str) -> Reply | None:
@@ -124,36 +126,63 @@ class Assistant:
             if self.bus.state not in (AvatarState.APPROVAL, AvatarState.ERROR):
                 self.bus.set_state(AvatarState.STANDBY)
 
-    async def _model_turn(self, text: str, override: str | None) -> Reply:
-        task = classify(text)
-        sysp = system_prompt(self.cfg.owner, self.tools.describe(), self.memory.context_for(text))
-        msgs = self.history[-12:] + [{"role": "user", "content": text}]
+    def system_prompt(self, text: str, extra: str = "") -> str:
+        import datetime as _dt
+        now = _dt.datetime.now().strftime("%A %d-%m-%Y kl. %H:%M")
+        level = self.settings.get("status_level") if self.settings else "normal"
+        style = {"stille": "Svar meget kort.", "detaljeret": "Giv gerne detaljer og forklar hvad du gør."}.get(level, "")
+        return (system_prompt(self.cfg.owner, self.tools.describe(), self.memory.context_for(text))
+                + f"\nAktuel tid: {now}. {style}" + (f"\n{extra}" if extra else ""))
+
+    async def run_loop(self, sysp: str, msgs: list[dict], task, override: str | None = None,
+                       max_steps: int = MAX_TOOL_STEPS, on_step=None) -> dict:
+        """Fælles agent-løkke: model -> værktøj -> resultat -> model ... (bruges af chat og baggrundsopgaver).
+
+        Returnerer {"text", "model", "used", "approval", "messages"}. Stopper ved godkendelseskrav.
+        """
         used: list[str] = []
-        for _ in range(MAX_TOOL_STEPS):
+        model = "local"
+        for _ in range(max_steps):
             comp = await self.router.complete(sysp, msgs, task, override)
+            model = comp.model_id
             m = _TOOL_RE.search(comp.text)
             if not m:
-                self._push(text, comp.text)
-                return Reply(comp.text.strip(), comp.model_id, tools_used=used)
+                return {"text": comp.text.strip(), "model": model, "used": used, "approval": None, "messages": msgs}
             try:
                 call = json.loads(m.group(1))
                 name, args = call["name"], call.get("args", {}) or {}
-            except (json.JSONDecodeError, KeyError):
+            except (json.JSONDecodeError, KeyError, TypeError):
                 msgs = msgs + [{"role": "assistant", "content": comp.text},
                                {"role": "user", "content": "Ugyldigt værktøjskald. Svar uden værktøj."}]
                 continue
             self.bus.set_state(AvatarState.WORKING)
             result = await self.run_tool(name, args)
             used.append(name)
+            msgs = msgs + [{"role": "assistant", "content": comp.text}]
             if isinstance(result, PendingApproval):
-                self.bus.set_state(AvatarState.APPROVAL)
-                msg = (f"Det kræver din godkendelse, hr.: {name} ({result.reason})"
-                       + (" PIN påkrævet." if result.require_pin else ""))
-                self._push(text, msg)
-                return Reply(msg, comp.model_id, approval=result.__dict__, tools_used=used)
-            msgs = msgs + [{"role": "assistant", "content": comp.text},
-                           {"role": "user", "content": wrap_untrusted(f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:6000])}]
-        return Reply("Opgaven krævede for mange trin. Jeg stoppede for en sikkerheds skyld.", "local", tools_used=used)
+                return {"text": "", "model": model, "used": used, "approval": result, "messages": msgs}
+            msgs = msgs + [{"role": "user", "content": wrap_untrusted(
+                f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:6000])}]
+            if on_step:
+                await on_step(name, result, msgs)
+        return {"text": "", "model": model, "used": used, "approval": None, "messages": msgs, "exhausted": True}
+
+    async def _model_turn(self, text: str, override: str | None) -> Reply:
+        task = classify(text)
+        msgs = self.history[-12:] + [{"role": "user", "content": text}]
+        out = await self.run_loop(self.system_prompt(text), msgs, task, override)
+        p = out["approval"]
+        if p is not None:
+            self.bus.set_state(AvatarState.APPROVAL)
+            msg = (f"Det kræver din godkendelse, hr.: {p.tool} ({p.reason})"
+                   + (" PIN påkrævet." if p.require_pin else ""))
+            self._push(text, msg)
+            return Reply(msg, out["model"], approval=p.__dict__, tools_used=out["used"])
+        if out.get("exhausted"):
+            return Reply("Opgaven krævede for mange trin. Sig 'start en baggrundsopgave', så arbejder jeg videre i ro.",
+                         out["model"], tools_used=out["used"])
+        self._push(text, out["text"])
+        return Reply(out["text"], out["model"], tools_used=out["used"])
 
     async def run_tool(self, name: str, args: dict, approved: bool = False) -> Any:
         tool = self.tools.get(name)
@@ -185,6 +214,11 @@ class Assistant:
         if not approve:
             self.pending.pop(approval_id)
             self.audit.record("approval_denied", id=approval_id, tool=p.tool)
+            for hook in self.approval_hooks:
+                try:
+                    await hook(p, {"denied": True})
+                except Exception:
+                    log.exception("approval hook fejlede")
             self.bus.set_state(AvatarState.STANDBY)
             return Reply("Forstået. Jeg lader være.")
         if p.require_pin and not self.pin.verify(pin):
@@ -194,6 +228,11 @@ class Assistant:
         self.audit.record("approval_granted", id=approval_id, tool=p.tool)
         out = await self.run_tool(p.tool, p.args, approved=True)
         self.bus.set_state(AvatarState.STANDBY)
+        for hook in self.approval_hooks:
+            try:
+                await hook(p, out)
+            except Exception:
+                log.exception("approval hook fejlede")
         return Reply(f"Udført: {p.tool}. Resultat: {json.dumps(out, ensure_ascii=False, default=str)[:500]}")
 
     def _budget_alert(self) -> None:

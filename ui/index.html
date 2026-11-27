@@ -17,6 +17,7 @@
 <aside class="panel">
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="chat">Samtale</button>
+    <button class="tab" data-tab="tasks">Opgaver <span id="unread" class="badge" hidden></span></button>
     <button class="tab" data-tab="memory">Hukommelse</button>
     <button class="tab" data-tab="system">System</button>
   </nav>
@@ -30,6 +31,17 @@
     </form>
     <label class="toggle"><input type="checkbox" id="wake"> Lyt efter "Jarvis"</label>
     <label class="toggle"><input type="checkbox" id="speak" checked> Læs svar højt</label>
+  </section>
+
+  <section id="tab-tasks" class="tabpane">
+    <h3>Baggrundsopgaver</h3>
+    <form id="taskform" class="row"><input id="taskgoal" placeholder="Fx: find de 3 bedste robotstøvsugere under 3000 kr"><button>Start</button></form>
+    <ul id="tasklist" class="list small"></ul>
+    <h3>Påmindelser</h3>
+    <form id="remform" class="row"><input id="remwhen" placeholder="Hvornår (18:30 / om 20 min)" style="max-width:42%"><input id="remtext" placeholder="Hvad"><button>Tilføj</button></form>
+    <ul id="remlist" class="list small"></ul>
+    <h3>Notifikationer</h3>
+    <ul id="notelist" class="list small"></ul>
   </section>
 
   <section id="tab-memory" class="tabpane">
@@ -50,6 +62,16 @@
     <h3>iPhone-beskeder</h3>
     <div id="bridge" class="small"></div>
     <div class="row"><button id="autoreply">Auto-svar…</button></div>
+    <h3>Indstillinger</h3>
+    <div class="row small">
+      <label>Statusniveau <select id="level"><option value="stille">Stille</option><option value="normal">Normal</option><option value="detaljeret">Detaljeret</option></select></label>
+      <label>Morgenbriefing <input id="brieftime" type="time" style="max-width:110px"></label>
+      <label><input type="checkbox" id="briefon"> til</label>
+    </div>
+    <h3>Integrationer</h3>
+    <ul id="integ" class="list small"></ul>
+    <div class="row"><button id="backup">Lav backup nu</button><button id="notifyperm">Vis notifikationer på skrivebordet</button></div>
+    <div id="backupinfo" class="small"></div>
     <h3>Philips Hue</h3>
     <div id="hue" class="small"></div>
     <div class="row"><button id="huepair">Forbind Hue</button></div>

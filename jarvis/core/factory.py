@@ -1,7 +1,9 @@
 """Samler alle komponenter til én kørende Jarvis-instans."""
 from __future__ import annotations
 
+import datetime as _dt
 import json
+import os
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +16,11 @@ from ..models.providers import default_providers
 from ..models.router import ModelRouter, UsageLedger
 from ..security.audit import AuditLog
 from ..security.policy import PinVerifier, Policy
-from ..tools import builtin, home_assistant, hue as hue_mod
+from ..tools import builtin, home_assistant, hue as hue_mod, web as web_mod, files as files_mod, computer as computer_mod
+from ..tools import mail_calendar
+from .notify import Notifier, Settings
+from .scheduler import Reminders, Scheduler
+from .tasks import TaskManager
 from ..tools.registry import ToolRegistry
 from ..bridge.messages import MessageBridge
 from .assistant import Assistant
@@ -29,6 +35,11 @@ class Jarvis:
     security_file: Path
     bridge: MessageBridge | None = None
     hue: hue_mod.HueBridge | None = None
+    settings: Settings | None = None
+    notifier: Notifier | None = None
+    tasks: TaskManager | None = None
+    reminders: Reminders | None = None
+    scheduler: Scheduler | None = None
 
     def save_security(self) -> None:
         a = self.assistant
@@ -62,7 +73,63 @@ def build(cfg: Config, providers=None) -> Jarvis:
     home_assistant.register(tools)
     hue = hue_mod.HueBridge(dd)
     hue_mod.register(tools, hue)
+    web_mod.register(tools)
+    roots = [Path(r) for r in os.environ.get("JARVIS_FILE_ROOTS", "").split(";") if r.strip()] or None
+    ftools = files_mod.FileTools(roots, protected=[dd.resolve(), (Path(__file__).resolve().parents[2] / "config")])
+    files_mod.register(tools, ftools)
+    computer_mod.register(tools, computer_mod.Computer(), ftools)
+    mail_calendar.register(tools)
     bus = EventBus()
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
+    settings = Settings(dd)
+    assistant.settings = settings
+    notifier = Notifier(dd, bus, settings)
+    reminders = Reminders(dd)
+    tasks = TaskManager(dd, assistant, notifier)
+    _register_task_tools(tools, tasks, reminders)
+
+    def briefing() -> str:
+        today = _dt.datetime.now().strftime("%Y-%m-%d")
+        rem = [r for r in reminders.upcoming() if r["at"].startswith(today)]
+        b = router.budget_status()
+        lines = ["Godmorgen, hr. Her er dagens overblik:"]
+        lines.append("Påmindelser i dag: " + ("; ".join(f"{r['at'][11:]} {r['text']}" for r in rem) if rem else "ingen"))
+        open_tasks = [t for t in tasks.list() if t["status"] in ("waiting_approval", "interrupted", "failed")]
+        if open_tasks:
+            lines.append("Opgaver der venter på dig: " + "; ".join(t["goal"][:50] for t in open_tasks))
+        lines.append(f"AI-forbrug denne måned: ${b['month']:.2f} af ${b['limits']['monthly']:.2f}.")
+        return "\n".join(lines)
+
+    scheduler = Scheduler(dd, reminders, notifier, settings, briefing)
     bridge = MessageBridge(dd, assistant)
-    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge, hue)
+    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge, hue,
+                  settings, notifier, tasks, reminders, scheduler)
+
+
+def _register_task_tools(reg: ToolRegistry, tasks: TaskManager, reminders: Reminders) -> None:
+    from ..tools.registry import Tool
+
+    async def t_start(a):
+        return tasks.start(a.get("goal", ""))
+
+    async def t_list(_a):
+        return tasks.list()[:10]
+
+    async def r_set(a):
+        r = reminders.add(a.get("when", ""), a.get("text", ""))
+        return {"ok": True, "id": r["id"], "at": r["at"], "text": r["text"]}
+
+    async def r_list(_a):
+        return reminders.upcoming()[:20]
+
+    async def r_cancel(a):
+        return {"cancelled": reminders.cancel(a.get("id", ""))}
+
+    reg.register(Tool("task_start", "Start en større opgave i baggrunden (fx research eller flertrinsarbejde). "
+                      "Brug når noget kræver mange trin; du får besked når den er færdig", "organize", t_start,
+                      params={"goal": "str"}))
+    reg.register(Tool("task_list", "Vis baggrundsopgaver og deres status", "status", t_list))
+    reg.register(Tool("reminder_set", "Sæt en påmindelse. when = fx '18:30', 'i morgen kl 8', 'om 20 minutter' "
+                      "eller 'ÅÅÅÅ-MM-DD TT:MM'", "organize", r_set, params={"when": "str", "text": "str"}))
+    reg.register(Tool("reminder_list", "Vis kommende påmindelser", "status", r_list))
+    reg.register(Tool("reminder_cancel", "Annullér en påmindelse via id", "organize", r_cancel, params={"id": "str"}))

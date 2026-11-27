@@ -70,6 +70,27 @@ class HuePairIn(BaseModel):
     ip: str | None = None
 
 
+class TaskIn(BaseModel):
+    goal: str
+
+
+class ReminderIn(BaseModel):
+    when: str
+    text: str
+
+
+class SettingsIn(BaseModel):
+    status_level: str | None = None
+    briefing_time: str | None = None
+    briefing: bool | None = None
+
+
+class IntegrationIn(BaseModel):
+    name: str
+    enabled: bool
+    pin: str | None = None
+
+
 class GrantIn(BaseModel):
     category: str
     enabled: bool
@@ -77,7 +98,15 @@ class GrantIn(BaseModel):
 
 
 def create_app(j: Jarvis) -> FastAPI:
-    app = FastAPI(title="Jarvis", version="0.2.0")
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if j.scheduler:
+            j.scheduler.start()  # påmindelser, morgenbriefing, daglig backup
+        yield
+
+    app = FastAPI(title="Jarvis", version="0.4.0", lifespan=lifespan)
     a = j.assistant
 
     def auth(authorization: str = Header(default="")) -> None:
@@ -197,6 +226,103 @@ def create_app(j: Jarvis) -> FastAPI:
             raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(500, f"Piper fejlede: {type(e).__name__}")
+
+    # ---------- baggrundsopgaver, påmindelser, notifikationer (Q10-Q12) ----------
+    @app.get("/api/tasks", dependencies=[Depends(auth)])
+    def tasks_list():
+        return j.tasks.list()
+
+    @app.post("/api/tasks", dependencies=[Depends(auth)])
+    def tasks_start(body: TaskIn):
+        if a.policy.kill_switch:
+            raise HTTPException(423, "Jarvis er på nødstop")
+        try:
+            return j.tasks.start(body.goal)
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/tasks/{task_id}/{action}", dependencies=[Depends(auth)])
+    def tasks_action(task_id: str, action: str):
+        try:
+            if action == "resume":
+                if a.policy.kill_switch:
+                    raise HTTPException(423, "Jarvis er på nødstop")
+                return j.tasks.resume(task_id)
+            if action == "cancel":
+                return j.tasks.cancel(task_id)
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        raise HTTPException(404, "Ukendt handling")
+
+    @app.get("/api/reminders", dependencies=[Depends(auth)])
+    def reminders_list():
+        return j.reminders.upcoming()
+
+    @app.post("/api/reminders", dependencies=[Depends(auth)])
+    def reminders_add(body: ReminderIn):
+        try:
+            return j.reminders.add(body.when, body.text)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/reminders/{rid}", dependencies=[Depends(auth)])
+    def reminders_del(rid: str):
+        return {"cancelled": j.reminders.cancel(rid)}
+
+    @app.get("/api/notifications", dependencies=[Depends(auth)])
+    def notifications(n: int = 30):
+        return {"items": j.notifier.recent(n), "unread": len(j.notifier.unread())}
+
+    @app.post("/api/notifications/read", dependencies=[Depends(auth)])
+    def notifications_read():
+        return {"marked": j.notifier.mark_read()}
+
+    @app.get("/api/settings", dependencies=[Depends(auth)])
+    def settings_get():
+        return j.settings.data
+
+    @app.post("/api/settings", dependencies=[Depends(auth)])
+    def settings_set(body: SettingsIn):
+        try:
+            data = j.settings.update(**{k: v for k, v in body.model_dump().items() if v is not None})
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        a.audit.record("settings_change", **{k: v for k, v in body.model_dump().items() if v is not None})
+        return data
+
+    # ---------- backup (Q7, Q8, Q18) ----------
+    from ..core.scheduler import list_backups, make_backup
+
+    @app.get("/api/backups", dependencies=[Depends(auth)])
+    def backups():
+        return list_backups(j.cfg.data_dir)
+
+    @app.post("/api/backups", dependencies=[Depends(auth)])
+    def backup_now():
+        p = make_backup(j.cfg.data_dir)
+        a.audit.record("backup", file=p.name)
+        return {"ok": True, "name": p.name}
+
+    # ---------- integrationer til/fra (Q17) ----------
+    @app.get("/api/integrations", dependencies=[Depends(auth)])
+    def integrations():
+        names = sorted({t.integration for t in a.tools.all() if t.integration != "core"})
+        return [{"name": n, "enabled": n not in a.policy.disabled_integrations,
+                 "tools": [t.name for t in a.tools.all() if t.integration == n]} for n in names]
+
+    @app.post("/api/security/integration", dependencies=[Depends(auth)])
+    def integration_toggle(body: IntegrationIn):
+        if body.enabled:  # at slå til igen kræver PIN (hvis sat); at slå fra kræver intet
+            if a.pin.digest is not None and not a.pin.verify(body.pin):
+                raise HTTPException(403, "Forkert PIN")
+            a.policy.disabled_integrations.discard(body.name)
+        else:
+            a.policy.disabled_integrations.add(body.name)
+        a.audit.record("integration_toggle", integration=body.name, enabled=body.enabled)
+        j.save_security()
+        return {"disabled": sorted(a.policy.disabled_integrations)}
 
     # ---------- Philips Hue ----------
     @app.get("/api/hue", dependencies=[Depends(auth)])
