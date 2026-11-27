@@ -14,6 +14,8 @@ models:
   # Modelnavne skifter ofte. Hvis et navn er udgået, finder Jarvis selv afløseren i samme familie.
   # Priser (USD pr. million tokens) er vejledende og bruges til budgettet; tjek udbyderens prisside.
   # Lokal model via Ollama (gratis). Gemma 3 12B passer til et RTX 4070 (12 GB) og klarer hverdagschat på dansk.
+  # Gemma 3 4B svarer ca. 10x hurtigere (120 tokens/sek. på RTX 4070) og deler grafikkortet med stemmen -> førstevalg til chat.
+  - {id: "local/gemma3-4b",         provider: "ollama",    model: "gemma3:4b",          tier: 1, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, vision]}
   - {id: "local/gemma3",            provider: "ollama",    model: "gemma3:12b",         tier: 1, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, vision]}
   # Ollama Cloud (kræver OLLAMA_API_KEY i secrets.env). Abonnement/gratis plan, ikke pr. token -> 0 $ i budgettet.
   - {id: "ollama/gemma4",           provider: "ollama_cloud", model: "gemma4:31b",     tier: 1, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, vision]}

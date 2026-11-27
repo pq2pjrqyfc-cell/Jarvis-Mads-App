@@ -39,6 +39,13 @@ class ApprovalIn(BaseModel):
     pin: str | None = None
 
 
+class MemoryFileIn(BaseModel):
+    name: str
+    text: str | None = None          # Markdown/tekst
+    data_b64: str | None = None      # PDF/Word/Excel
+    always: bool = True              # med i hver samtale (fx "om mig")
+
+
 class MemoryIn(BaseModel):
     text: str
     section: str = "Historical Memory"
@@ -153,7 +160,7 @@ def create_app(j: Jarvis) -> FastAPI:
         # iPhone/Safari gemmer ellers gamle versioner af appen. "no-cache" = tjek altid om der er en ny (ETag/304).
         resp = await call_next(request)
         if request.url.path == "/" or request.url.path.startswith("/ui/"):
-            resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+            resp.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
         # sikkerheds-headere: ingen indlejring i fremmede sider, ingen MIME-gæt, ingen referer-læk af token
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -166,9 +173,37 @@ def create_app(j: Jarvis) -> FastAPI:
         return FileResponse(UI_DIR / "sw.js", media_type="text/javascript",
                             headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
 
+    # Mobil-opdatering: alle filnavne får ?v=<version>, så iPhone (hjemmeskærms-appen) aldrig bruger en gammel
+    # kopi. Versionen skifter, så snart en UI-fil ændres; siden spørger efter den og genindlæser sig selv.
+    import re as _re
+    _IMPORT_RE = _re.compile(r"""((?:from|import)\s*\(?\s*["'])\./([\w-]+\.(?:js|css))(["'])""")
+
+    def _versioned(text: str, v: str) -> str:
+        text = text.replace('/ui/app.js"', f'/ui/app.js?v={v}"').replace('/ui/style.css"', f'/ui/style.css?v={v}"')
+        return _IMPORT_RE.sub(lambda m: f"{m.group(1)}./{m.group(2)}?v={v}{m.group(3)}", text)
+
+    _NOCACHE = {"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"}
+
     @app.get("/")
     def index():
-        return FileResponse(UI_DIR / "index.html")
+        from fastapi.responses import HTMLResponse
+        v = _ui_version()
+        html = (UI_DIR / "index.html").read_text(encoding="utf-8").replace("</head>",
+                f'<meta name="jarvis-ui-version" content="{v}"></head>', 1)
+        return HTMLResponse(_versioned(html, v), headers=_NOCACHE)
+
+    @app.get("/ui/{name}.js")
+    def ui_js(name: str):
+        from fastapi.responses import Response as _R
+        p = UI_DIR / f"{name}.js"
+        if not _re.fullmatch(r"[\w-]+", name) or not p.is_file():
+            raise HTTPException(404)
+        return _R(_versioned(p.read_text(encoding="utf-8"), _ui_version()), media_type="text/javascript",
+                  headers=_NOCACHE)
+
+    @app.get("/api/version")
+    def ui_version_public():
+        return {"ui_version": _ui_version()}   # ingen hemmeligheder: bare et tal, der skifter ved nye filer
 
     app.mount("/ui", StaticFiles(directory=UI_DIR), name="ui")
 
@@ -205,6 +240,11 @@ def create_app(j: Jarvis) -> FastAPI:
                 "standing_grants": sorted(a.policy.standing_grants),
                 "audit_ok": a.audit.verify_chain()}
 
+    @app.get("/api/system/stats", dependencies=[Depends(auth)])
+    async def system_stats():
+        from ..core import sysstats
+        return await asyncio.to_thread(sysstats.stats, UI_DIR.parent)
+
     @app.post("/api/approve", dependencies=[Depends(auth)])
     async def approve(body: ApprovalIn):
         return (await a.resolve_approval(body.id, body.approve, body.pin)).__dict__
@@ -221,6 +261,47 @@ def create_app(j: Jarvis) -> FastAPI:
             return a.memory.remember(body.text, body.section, body.tags).__dict__
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e).strip("'"))
+
+    # ---------- filer i hukommelsen (fx "om mig.md") ----------
+    @app.get("/api/memory/files", dependencies=[Depends(auth)])
+    def memory_files():
+        return a.memory.list_files()
+
+    @app.post("/api/memory/files", dependencies=[Depends(auth)])
+    def memory_file_add(body: MemoryFileIn):
+        import base64, tempfile
+        from ..tools.files import DOC_EXT, read_document
+        ext = Path(body.name).suffix.lower()
+        if body.text is not None:
+            text = body.text
+        elif body.data_b64 and ext in DOC_EXT:
+            raw = base64.b64decode(body.data_b64)
+            if len(raw) > 50_000_000:
+                raise HTTPException(413, "Filen er for stor (maks 50 MB)")
+            with tempfile.TemporaryDirectory() as td:
+                f = Path(td) / f"x{ext}"; f.write_bytes(raw)
+                text = read_document(f)
+        else:
+            raise HTTPException(400, "Jarvis kan læse .md, .txt, .pdf, .docx og .xlsx")
+        if not text.strip():
+            raise HTTPException(400, "Filen er tom, eller teksten kunne ikke læses")
+        info = a.memory.add_file(body.name, text, body.always)
+        a.audit.record("memory_file_add", name=info["name"], chars=info["chars"], via="api")
+        return info
+
+    @app.get("/api/memory/files/{name}", dependencies=[Depends(auth)])
+    def memory_file_read(name: str):
+        return {"name": name, "text": a.memory.read_file(name)}
+
+    @app.post("/api/memory/files/{name}/always", dependencies=[Depends(auth)])
+    def memory_file_always(name: str, on: bool = True):
+        return a.memory.set_file_always(name, on)
+
+    @app.delete("/api/memory/files/{name}", dependencies=[Depends(auth)])
+    def memory_file_del(name: str):
+        ok = a.memory.delete_file(name)
+        a.audit.record("memory_file_delete", name=name, ok=ok, via="api")
+        return {"ok": ok}
 
     @app.delete("/api/memory/{entry_id}", dependencies=[Depends(auth)])
     def memory_del(entry_id: str):

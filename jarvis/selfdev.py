@@ -8,9 +8,13 @@ Sådan fungerer det:
      Kun hvis de består, kopieres ændringen ind, efter at de gamle filer er taget i backup.
   4. code_rollback: gendan de gamle filer fra backup.
 
-Sikkerhedslaget er låst (Q17: "Et separat sikkerhedslag skal forhindre, at Jarvis kan omgå sine egne
-sikkerhedsregler"). Jarvis kan derfor aldrig ændre: jarvis/security/, denne fil, serverens adgangskontrol,
-kernens værktøjskontrol (assistant.py/factory.py), eksisterende tests, nøgler eller data.
+Adgang (v0.8, Mads' ønske 27-11-2026): Jarvis må foreslå ændringer i ALLE sine egne kode- og
+dokumentfiler, også sikkerhedslaget og testene. Det der beskytter (Q17) er nu, at INTET ændres uden:
+  * Mads' godkendelse med PIN (code_apply er altid rød, og det kan Jarvis ikke selv slå fra i den kørende proces),
+  * at alle tests består i en sandkasse-kopi først,
+  * backup af de gamle filer, så alt kan rulles tilbage.
+Følsomme filer (sikkerhedslaget, adgangskontrol, kernen, testene) markeres tydeligt med en advarsel i forslaget.
+Aldrig: nøgler (secrets.env), data-mappen, .git og programmer (.exe osv.).
 """
 from __future__ import annotations
 
@@ -28,10 +32,13 @@ from pathlib import Path
 from .tools.registry import Tool, ToolRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED_DIRS = ("jarvis/", "ui/", "tests/", "docs/")
-LOCKED = ("jarvis/security/", "jarvis/selfdev.py", "jarvis/server/app.py", "jarvis/core/assistant.py",
-          "jarvis/core/factory.py", "jarvis/tools/registry.py", "jarvis/config.py", "tests/conftest.py")
-TEXT_EXT = {".py", ".js", ".css", ".html", ".md", ".json", ".txt", ".yaml", ".yml", ".svg"}
+FORBIDDEN = ("data/", ".git/", "config/secrets", ".venv/", "venv/", "node_modules/", "ui/assets/avatar3d/")
+SENSITIVE = ("jarvis/security/", "jarvis/selfdev.py", "jarvis/server/app.py", "jarvis/core/assistant.py",
+             "jarvis/core/factory.py", "jarvis/tools/registry.py", "jarvis/config.py", "tests/")
+LOCKED = ()   # bevaret for bagudkompatibilitet: intet er længere helt låst (se SENSITIVE)
+TEXT_EXT = {".py", ".js", ".css", ".html", ".md", ".json", ".txt", ".yaml", ".yml", ".svg", ".toml", ".bat",
+            ".ps1", ".cfg", ".ini", ".sh"}
+SKIP_DIRS = {"__pycache__", ".pytest_cache", "data", ".git", "venv", ".venv", "node_modules", "vendor"}
 COPY_IGNORE = shutil.ignore_patterns("data", ".git", "__pycache__", "*.pyc", ".pytest_cache", "*.egg-info",
                                      "secrets.env", "venv", ".venv", "node_modules")
 MAX_FILE = 200_000
@@ -39,7 +46,9 @@ TEST_TIMEOUT = 300
 
 
 def _rel(path: str) -> str:
-    p = (path or "").strip().replace("\\", "/").lstrip("./")
+    p = (path or "").strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
     if not p or ".." in p.split("/") or p.startswith("/") or ":" in p:
         raise PermissionError("Ugyldig sti")
     return p
@@ -47,15 +56,21 @@ def _rel(path: str) -> str:
 
 def check_writable(path: str, root: Path = ROOT) -> str:
     rel = _rel(path)
-    if not rel.startswith(ALLOWED_DIRS):
-        raise PermissionError(f"Jarvis må kun ændre filer i {', '.join(ALLOWED_DIRS)}")
-    if any(rel == x or rel.startswith(x) for x in LOCKED):
-        raise PermissionError(f"{rel} er en del af det låste sikkerhedslag og kan ikke ændres af Jarvis selv.")
+    low = rel.lower()
+    if low.startswith(FORBIDDEN) or "secret" in low or low.endswith(".env") or "/.env" in low:
+        raise PermissionError(f"{rel} må Jarvis aldrig ændre (nøgler, data eller systemfiler).")
     if Path(rel).suffix.lower() not in TEXT_EXT:
         raise PermissionError("Kun kode- og tekstfiler kan ændres.")
-    if rel.startswith("tests/") and (root / rel).exists():
-        raise PermissionError("Eksisterende tests må ikke ændres (så de ikke kan svækkes). Tilføj en ny testfil i stedet.")
     return rel
+
+
+def is_sensitive(rel: str) -> bool:
+    return any(rel == x or rel.startswith(x) for x in SENSITIVE)
+
+
+def _readable(rel: str) -> bool:
+    low = rel.lower()
+    return not (low.startswith(FORBIDDEN) or "secret" in low or low.endswith(".env"))
 
 
 def _sha(p: Path) -> str | None:
@@ -74,15 +89,37 @@ class SelfDev:
         out = []
         for p in sorted(base.rglob("*")):
             rel = p.relative_to(self.root).as_posix()
-            if p.is_file() and rel.startswith(ALLOWED_DIRS + ("config/jarvis.example.yaml",)) and p.suffix in TEXT_EXT \
-                    and "__pycache__" not in rel:
-                out.append(rel + (" (låst)" if any(rel.startswith(x) for x in LOCKED) else ""))
-        return out[:400]
+            if p.is_file() and p.suffix.lower() in TEXT_EXT and not (set(rel.split("/")[:-1]) & SKIP_DIRS) \
+                    and _readable(rel):
+                out.append(rel + (" (følsom: ekstra omhu)" if is_sensitive(rel) else ""))
+        return out[:600]
+
+    def search(self, text: str, folder: str = "") -> list[str]:
+        """Find hvor noget står i koden (fx et funktionsnavn eller en tekst), så Jarvis ved hvilken fil den skal læse."""
+        import re as _re
+        if not text:
+            raise ValueError("Angiv hvad der skal søges efter")
+        try:
+            rx = _re.compile(text, _re.I)
+        except _re.error:
+            rx = _re.compile(_re.escape(text), _re.I)
+        hits = []
+        for rel in self.list(folder):
+            rel = rel.split(" (")[0]
+            try:
+                for i, line in enumerate((self.root / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if rx.search(line):
+                        hits.append(f"{rel}:{i}: {line.strip()[:160]}")
+                        if len(hits) >= 80:
+                            return hits
+            except OSError:
+                continue
+        return hits
 
     def read(self, path: str, start: int = 1, lines: int = 400) -> dict:
         rel = _rel(path)
         p = self.root / rel
-        if not rel.startswith(ALLOWED_DIRS) or not p.is_file():
+        if not _readable(rel) or not p.is_file():
             raise FileNotFoundError(f"Findes ikke eller må ikke læses: {rel}")
         all_lines = p.read_text(encoding="utf-8").splitlines()
         s = max(1, int(start or 1))
@@ -104,7 +141,7 @@ class SelfDev:
         out = []
         for f in sorted(self.dir.glob("*/proposal.json"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]:
             m = json.loads(f.read_text(encoding="utf-8"))
-            out.append({k: m[k] for k in ("id", "summary", "status", "files", "created", "tests") if k in m})
+            out.append({k: m[k] for k in ("id", "summary", "status", "files", "created", "tests", "sensitive") if k in m})
         return out
 
     def propose(self, summary: str, changes: list[dict]) -> dict:
@@ -120,11 +157,7 @@ class SelfDev:
             if "content" in ch:
                 cur = ch["content"]
             elif "find" in ch:
-                if ch["find"] not in cur:
-                    raise ValueError(f"Teksten der skal erstattes blev ikke fundet i {rel}. Læs filen igen med code_read.")
-                if cur.count(ch["find"]) > 1:
-                    raise ValueError(f"Teksten findes flere steder i {rel}. Tag mere kontekst med i 'find'.")
-                cur = cur.replace(ch["find"], ch.get("replace", ""), 1)
+                cur = _replace_once(cur, _strip_linenos(ch["find"]), ch.get("replace", ""), rel)
             else:
                 raise ValueError("Hver ændring skal have enten 'content' (hel fil) eller 'find' + 'replace'")
             if len(cur) > MAX_FILE:
@@ -139,10 +172,14 @@ class SelfDev:
             (files_dir / rel).parent.mkdir(parents=True, exist_ok=True)
             (files_dir / rel).write_text(txt, encoding="utf-8")
         (d / "diff.patch").write_text("".join(diff), encoding="utf-8")
+        sens = sorted(r for r in new if is_sensitive(r))
         meta = {"id": pid, "summary": summary[:500], "status": "proposed", "created": time.time(),
-                "files": sorted(new), "base_sha": {rel: _sha(self.root / rel) for rel in new}, "tests": None}
+                "files": sorted(new), "base_sha": {rel: _sha(self.root / rel) for rel in new}, "tests": None,
+                "sensitive": sens}
         self._save(meta)
-        return {"id": pid, "summary": meta["summary"], "files": meta["files"],
+        return {"id": pid, "summary": meta["summary"], "files": meta["files"], "sensitive": sens,
+                "warning": ("Følsomme filer ændres (sikkerhed/kerne/tests): læs ændringen grundigt før du godkender."
+                            if sens else ""),
                 "diff_preview": "".join(diff)[:3000],
                 "next": "Bed om godkendelse med code_apply (kræver PIN). Testene køres i en sandkasse før noget ændres."}
 
@@ -182,7 +219,7 @@ class SelfDev:
         if meta["status"] not in ("proposed", "tests_failed"):
             raise RuntimeError(f"Forslaget kan ikke anvendes (status: {meta['status']})")
         for rel, sha in meta["base_sha"].items():
-            check_writable(rel, self.root) if not rel.startswith("tests/") or sha is None else None
+            check_writable(rel, self.root)
             if _sha(self.root / rel) != sha:
                 meta["status"] = "outdated"
                 self._save(meta)
@@ -226,9 +263,48 @@ class SelfDev:
         return {"ok": True, "id": pid, "message": "De gamle filer er gendannet. Genstart Jarvis."}
 
 
+def _strip_linenos(t: str) -> str:
+    """Modeller kopierer tit linjenumrene fra code_read med ("   12  tekst"). Fjern dem, hvis ALLE linjer har dem."""
+    import re as _re
+    lines = (t or "").split("\n")
+    if lines and all(_re.match(r"^\s*\d+  ", l) or not l.strip() for l in lines) and any(l.strip() for l in lines):
+        return "\n".join(_re.sub(r"^\s*\d+  ", "", l) for l in lines)
+    return t
+
+
+def _replace_once(cur: str, find: str, repl: str, rel: str) -> str:
+    """Erstat præcis ét sted. Tåler forskelle i mellemrum for enden af linjer og CRLF/LF (typisk modelfejl)."""
+    if not find:
+        raise ValueError("'find' er tom")
+    n = cur.count(find)
+    if n == 1:
+        return cur.replace(find, repl, 1)
+    if n > 1:
+        raise ValueError(f"Teksten findes {n} steder i {rel}. Tag flere linjer med i 'find', så den er unik.")
+    # tolerant: sammenlign linje for linje uden mellemrum i enderne
+    norm = lambda s: [l.rstrip() for l in s.replace("\r\n", "\n").split("\n")]  # noqa: E731
+    cl, fl = norm(cur), norm(find.strip("\n"))
+    hits = [i for i in range(len(cl) - len(fl) + 1) if cl[i:i + len(fl)] == fl]
+    if len(hits) != 1:
+        # sidste forsøg: ignorér også indrykning
+        fl2 = [l.strip() for l in fl]
+        hits = [i for i in range(len(cl) - len(fl) + 1) if [l.strip() for l in cl[i:i + len(fl)]] == fl2]
+    if len(hits) == 1:
+        i = hits[0]
+        lines = cur.replace("\r\n", "\n").split("\n")
+        return "\n".join(lines[:i] + repl.strip("\n").split("\n") + lines[i + len(fl):])
+    if len(hits) > 1:
+        raise ValueError(f"Teksten findes {len(hits)} steder i {rel}. Tag flere linjer med i 'find'.")
+    raise ValueError(f"Teksten der skal erstattes blev ikke fundet i {rel}. Brug code_search eller code_read og "
+                     "kopiér teksten præcist (uden linjenumre).")
+
+
 def register(reg: ToolRegistry, sd: SelfDev) -> None:
     async def lst(a):
         return sd.list(a.get("folder") or "")
+
+    async def search(a):
+        return sd.search(str(a.get("text", "")), a.get("folder") or "")
 
     async def read(a):
         return sd.read(a.get("path", ""), a.get("start") or 1, a.get("lines") or 400)
@@ -245,8 +321,10 @@ def register(reg: ToolRegistry, sd: SelfDev) -> None:
     async def rollback(a):
         return sd.rollback(a.get("id", ""))
 
-    reg.register(Tool("code_list", "Vis Jarvis' egne kodefiler (låste filer er markeret)", "code_read", lst,
+    reg.register(Tool("code_list", "Vis alle Jarvis' egne kode- og dokumentfiler (følsomme er markeret)", "code_read", lst,
                       integration="selfdev", params={"folder": "str?"}))
+    reg.register(Tool("code_search", "Søg i Jarvis' egen kode og dokumenter efter tekst/regex -> fil:linje", "code_read",
+                      search, integration="selfdev", params={"text": "str", "folder": "str?"}))
     reg.register(Tool("code_read", "Læs en af Jarvis' egne kodefiler med linjenumre", "code_read", read,
                       integration="selfdev", params={"path": "str", "start": "int?", "lines": "int?"}))
     reg.register(Tool("code_propose",

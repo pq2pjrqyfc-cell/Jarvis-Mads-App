@@ -40,6 +40,8 @@ _SIMPLE = re.compile(r"^(hej|hey|hi|tak|godmorgen|godnat|hvad er klokken|ok|okay
 def classify(text: str, has_image: bool = False) -> TaskProfile:
     if has_image:
         return TaskProfile("vision", 1, ("chat", "vision"))
+    if len(text) > 20000:   # lang tekst: kun modeller med stor kontekst, ellers bliver den klippet af i stilhed
+        return TaskProfile("complex", 2, ("chat", "long_context"))
     if _CODE.search(text) or _SELF.search(text):
         return TaskProfile("code", 2, ("chat", "code"))
     if _COMPLEX.search(text) or len(text) > 1500:

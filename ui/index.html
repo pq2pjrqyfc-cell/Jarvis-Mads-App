@@ -18,6 +18,7 @@
   <div class="hud hud-tl"><div class="brand">JARVIS</div><div class="sub">Personlig assistent · online</div></div>
   <div class="hud hud-tr"><div id="clock" class="clock">--:--</div><div id="date" class="sub"></div></div>
   <div class="hud hud-bl sub" id="hudinfo"></div>
+  <div class="hud hud-br" id="hudstats" hidden></div>
   <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
   <div class="status"><span class="dot"></span><span id="state">Standby</span></div>
 </main>
@@ -55,11 +56,21 @@
   </section>
 
   <section id="tab-memory" class="tabpane">
+    <h3>Filer om dig</h3>
+    <p class="small dim">Læg fx en Markdown-fil om dig selv, din familie, dit arbejde eller dine vaner ind. Jarvis bruger den, når den svarer.</p>
+    <div class="row">
+      <button id="memfilebtn">＋ Tilføj fil</button>
+      <input id="memfile" type="file" accept=".md,.markdown,.txt,.pdf,.docx,.xlsx" multiple hidden>
+    </div>
+    <ul id="memfiles" class="list small"></ul>
+    <h3>Det Jarvis husker</h3>
     <form id="memsearch" class="row"><input id="memq" placeholder="Søg i hukommelsen…"><button>Søg</button></form>
     <ul id="memlist" class="list"></ul>
   </section>
 
   <section id="tab-system" class="tabpane">
+    <h3>Systemstatus</h3>
+    <div id="sysstats" class="stats"></div>
     <div id="sys" class="sys"></div>
     <div class="row">
       <button id="kill" class="danger">Nødstop</button>
@@ -94,7 +105,7 @@
     <div class="row small"><button id="enroll">Lær min stemme (6 sek.)</button>
       <label class="toggle"><input type="checkbox" id="vidstrict"> Kun min stemme må styre ting</label></div>
     <h3>Selvudvikling (Jarvis' egne kodeændringer)</h3>
-    <div class="small">Jarvis kan foreslå ændringer i sin egen kode. Testene køres i en sandkasse, og intet ændres før du godkender med din PIN. Sikkerhedslaget er låst.</div>
+    <div class="small">Jarvis kan foreslå ændringer i sin egen kode. Han må rette i al sin kode og sine dokumenter (aldrig nøgler eller data). Testene køres først i en sandkasse, der tages backup, og intet ændres før du godkender med din PIN.</div>
     <ul id="selfdev" class="list small"></ul>
     <pre id="selfdev-diff" class="diff" hidden></pre>
     <h3>Audit-log</h3>

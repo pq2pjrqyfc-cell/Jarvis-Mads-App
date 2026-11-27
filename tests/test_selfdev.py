@@ -24,14 +24,20 @@ def _project(tmp_path: Path, passing: bool = True) -> Path:
     return root
 
 
-def test_locked_and_existing_tests_are_rejected(tmp_path):
+def test_secrets_data_and_escapes_are_rejected_but_all_code_is_writable(tmp_path):
+    # v0.8 (Mads' ønske): Jarvis må foreslå ændringer i ALT sin kode og sine dokumenter. Beskyttelsen er PIN +
+    # sandkasse-tests + backup. Nøgler, data, stier ud af mappen og programmer er stadig udelukket.
     root = _project(tmp_path)
-    for bad in ("jarvis/security/policy.py", "jarvis/selfdev.py", "jarvis/core/assistant.py",
-                "config/secrets.env", "../evil.py", "C:/x.py", "tests/test_x.py", "jarvis/x.exe"):
+    for bad in ("config/secrets.env", "data/memory/x.md", ".git/config", "../evil.py", "C:/x.py", "jarvis/x.exe",
+                ".env", "config/my_secret.yaml"):
         with pytest.raises(PermissionError):
             check_writable(bad, root)
-    assert check_writable("jarvis/hilsen.py", root) == "jarvis/hilsen.py"
-    assert check_writable("tests/test_ny.py", root) == "tests/test_ny.py"
+    for ok in ("jarvis/hilsen.py", "tests/test_ny.py", "tests/test_x.py", "jarvis/security/policy.py",
+               "jarvis/selfdev.py", "docs/README.md", "README.md", "start_jarvis.bat", "pyproject.toml"):
+        assert check_writable(ok, root) == ok
+    from jarvis.selfdev import is_sensitive
+    assert is_sensitive("jarvis/security/policy.py") and is_sensitive("tests/test_x.py")
+    assert not is_sensitive("ui/avatar.js")
 
 
 def test_propose_does_not_touch_running_code(tmp_path):
@@ -96,3 +102,20 @@ def test_selfdev_api_requires_pin(jarvis):
     assert c.post("/api/selfdev/x/apply", headers=h, json={"pin": "1234"}).status_code == 403  # ingen PIN sat
     assert c.post("/api/selfdev/x/apply", json={}).status_code == 401
     assert any(t.name == "code_apply" for t in jarvis.assistant.tools.all())
+
+
+def test_tolerant_find_and_line_numbers(tmp_path):
+    root = _project(tmp_path)
+    sd = SelfDev(tmp_path / "data", root)
+    src = (root / "jarvis/hilsen.py").read_text()
+    first = src.splitlines()[0]
+    # modellen kopierer linjenummer + ekstra mellemrum for enden
+    r = sd.propose("x", [{"path": "jarvis/hilsen.py", "find": f"    1  {first}   ", "replace": first + "  # ok"}])
+    assert "# ok" in r["diff_preview"]
+
+
+def test_code_search_finds_text(tmp_path):
+    root = _project(tmp_path)
+    sd = SelfDev(tmp_path / "data", root)
+    hits = sd.search("def hilsen")
+    assert hits and hits[0].startswith("jarvis/hilsen.py:")

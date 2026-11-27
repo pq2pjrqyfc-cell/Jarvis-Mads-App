@@ -12,6 +12,7 @@ Arkitekturen tillader senere at tilføje vektor-/graf-indeks oven på de samme M
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import re
 import secrets
@@ -60,6 +61,8 @@ class MemoryStore:
         self.history_dir = root / ".history"
         self.keep_history = keep_history
         self._lock = threading.RLock()
+        self.files_dir = root / "files"          # filer Mads selv lægger ind (fx "om mig.md")
+        self.files_dir.mkdir(parents=True, exist_ok=True)
         self.sections_dir.mkdir(parents=True, exist_ok=True)
         self.history_dir.mkdir(parents=True, exist_ok=True)
         for s in SECTIONS:
@@ -158,8 +161,83 @@ class MemoryStore:
                     return True
         return False
 
+    # ---------- filer i hukommelsen ----------
+    FILE_EXT = {".md", ".txt", ".markdown"}
+    ALWAYS_CHARS = 6000          # så meget fra "altid med"-filer kommer med i hver samtale
+
+    def _meta(self) -> dict:
+        f = self.files_dir / "_meta.json"
+        try:
+            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_meta(self, meta: dict) -> None:
+        (self.files_dir / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    @staticmethod
+    def safe_name(name: str) -> str:
+        stem = re.sub(r"[^\w\s.-]", "", Path(name or "fil").stem, flags=re.U).strip()[:80] or "fil"
+        return stem + ".md"
+
+    def add_file(self, name: str, text: str, always: bool = True) -> dict:
+        """Gem en fil (tekst/Markdown) i hukommelsen. Altid som .md, så den også kan læses og rettes i hånden."""
+        fn = self.safe_name(name)
+        with self._lock:
+            (self.files_dir / fn).write_text(text, encoding="utf-8")
+            meta = self._meta(); meta[fn] = {"always": bool(always), "added": dt.datetime.now().isoformat(timespec="seconds"),
+                                             "original": Path(name or "").name[:120]}
+            self._save_meta(meta)
+        return self.file_info(fn)
+
+    def file_info(self, fn: str) -> dict:
+        p = self.files_dir / fn
+        m = self._meta().get(fn, {})
+        return {"name": fn, "chars": p.stat().st_size if p.exists() else 0, "always": m.get("always", True),
+                "added": m.get("added", ""), "original": m.get("original", fn)}
+
+    def list_files(self) -> list[dict]:
+        return [self.file_info(p.name) for p in sorted(self.files_dir.glob("*.md"))]
+
+    def read_file(self, fn: str) -> str:
+        p = self.files_dir / self.safe_name(fn)
+        return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+    def set_file_always(self, fn: str, always: bool) -> dict:
+        fn = self.safe_name(fn)
+        with self._lock:
+            meta = self._meta(); meta.setdefault(fn, {})["always"] = bool(always); self._save_meta(meta)
+        return self.file_info(fn)
+
+    def delete_file(self, fn: str) -> bool:
+        fn = self.safe_name(fn)
+        with self._lock:
+            p = self.files_dir / fn
+            if not p.exists():
+                return False
+            trash = self.root / ".trash"; trash.mkdir(exist_ok=True)      # aldrig slettet helt: kan hentes tilbage
+            p.replace(trash / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{fn}")
+            meta = self._meta(); meta.pop(fn, None); self._save_meta(meta)
+        return True
+
+    def _file_chunks(self) -> list[Entry]:
+        out = []
+        for p in sorted(self.files_dir.glob("*.md")):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            parts, cur = [], ""
+            for para in re.split(r"\n\s*\n", text):
+                if cur and len(cur) + len(para) > 900:
+                    parts.append(cur); cur = para
+                else:
+                    cur = f"{cur}\n\n{para}" if cur else para
+            if cur.strip():
+                parts.append(cur)
+            for i, c in enumerate(parts):
+                out.append(Entry(f"f:{p.name}:{i}", "", c.strip(), f"Fil: {p.name}"))
+        return out
+
     def search(self, query: str, k: int = 8, min_score: float = 0.01) -> list[tuple[float, Entry]]:
-        docs = self.all()
+        docs = self.all() + self._file_chunks()
         if not docs:
             return []
         q = tokens(query)
@@ -191,6 +269,14 @@ class MemoryStore:
             core = self._read("User Profile")[-5:] + self._read("Preferences")[-5:]
         hits = [e for _, e in self.search(query, k)]
         seen, lines = set(), []
+        budget = self.ALWAYS_CHARS
+        meta = self._meta()
+        for f in self.list_files():                      # "altid med"-filer: det Mads har skrevet om sig selv
+            if meta.get(f["name"], {}).get("always", True) and budget > 200:
+                t = self.read_file(f["name"])[:budget]
+                budget -= len(t)
+                lines.append(f"[Fil: {f['name']}]\n{t.strip()}")
+                seen.update(e.id for e in hits if e.section == f"Fil: {f['name']}" and len(t) >= f["chars"] - 5)
         for e in core + hits:
             if e.id not in seen:
                 seen.add(e.id)

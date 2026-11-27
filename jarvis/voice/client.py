@@ -23,11 +23,34 @@ def voice_python() -> Path | None:
     return None
 
 
+def _stop_old_server(data_dir: Path) -> None:
+    """En stemmeserver fra en tidligere Jarvis-kørsel kan stadig køre og optage grafikkortet. Luk den."""
+    base = f"http://127.0.0.1:{os.environ.get('JARVIS_VOICE_PORT', '47801')}"
+    try:
+        if httpx.get(f"{base}/health", timeout=1).status_code != 200:
+            return
+    except Exception:
+        return
+    try:
+        token = (Path(data_dir) / "api_token").read_text(encoding="utf-8").strip()
+        httpx.post(f"{base}/shutdown", headers={"Authorization": f"Bearer {token}"}, timeout=3)
+    except Exception:
+        pass
+    for _ in range(30):                       # vent til porten er fri (op til 6 sek.)
+        time.sleep(0.2)
+        try:
+            httpx.get(f"{base}/health", timeout=0.5)
+        except Exception:
+            return
+
+
 def start_voice_server(data_dir: Path) -> subprocess.Popen | None:
     py = voice_python()
     if not py:
         return None
-    env = {**os.environ, "JARVIS_DATA_DIR": str(data_dir), "PYTHONIOENCODING": "utf-8"}
+    _stop_old_server(data_dir)
+    env = {**os.environ, "JARVIS_DATA_DIR": str(data_dir), "PYTHONIOENCODING": "utf-8",
+           "JARVIS_PARENT_PID": str(os.getpid())}
     for k in list(env):  # stemmeserveren behøver ingen nøgler
         if k.endswith(("_API_KEY", "_PASSWORD")) or k in ("HA_TOKEN", "CALENDAR_ICS_URL"):
             env.pop(k)

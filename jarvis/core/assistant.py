@@ -29,7 +29,7 @@ from ..tools.registry import ToolRegistry
 log = logging.getLogger("jarvis.core")
 _TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
 MAX_TOOL_STEPS = 6
-MAX_INPUT_CHARS = 8000
+MAX_INPUT_CHARS = 2_000_000   # praktisk talt ubegrænset (Mads' ønske); lange tekster går til modeller med stor kontekst
 APPROVAL_TTL_S = 15 * 60
 
 
@@ -168,6 +168,9 @@ class Assistant:
         """
         used: list[str] = []
         model = "local"
+        code = getattr(task, "kind", "") == "code"
+        if code and max_steps == MAX_TOOL_STEPS:
+            max_steps = 14          # kodeopgaver: søg -> læs -> læs -> foreslå kræver flere trin
         for _ in range(max_steps):
             comp = await self.router.complete(sysp, msgs, task, override,
                                               max_tokens=4000 if getattr(task, "kind", "") == "code" else 800)
@@ -189,7 +192,7 @@ class Assistant:
             if isinstance(result, PendingApproval):
                 return {"text": "", "model": model, "used": used, "approval": result, "messages": msgs}
             msgs = msgs + [{"role": "user", "content": wrap_untrusted(
-                f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:12000])}]
+                f"tool:{name}", json.dumps(result, ensure_ascii=False, default=str)[:40000 if code else 12000])}]
             if on_step:
                 await on_step(name, result, msgs)
         return {"text": "", "model": model, "used": used, "approval": None, "messages": msgs, "exhausted": True}

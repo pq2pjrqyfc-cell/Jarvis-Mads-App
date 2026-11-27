@@ -164,7 +164,7 @@ function askApproval(p) {
 document.querySelectorAll(".tab").forEach((b) => b.onclick = () => {
   document.querySelectorAll(".tab, .tabpane").forEach((x) => x.classList.remove("active"));
   b.classList.add("active"); $("tab-" + b.dataset.tab).classList.add("active");
-  if (b.dataset.tab === "memory") loadMemory(); if (b.dataset.tab === "system") loadSystem(); if (b.dataset.tab === "tasks") loadTasks();
+  if (b.dataset.tab === "memory") { loadMemory(); loadMemFiles(); } if (b.dataset.tab === "system") loadSystem(); if (b.dataset.tab === "tasks") loadTasks();
 });
 
 async function loadMemory(q = "") {
@@ -180,6 +180,39 @@ async function loadMemory(q = "") {
   }
 }
 $("memsearch").onsubmit = (e) => { e.preventDefault(); loadMemory($("memq").value); };
+// ---- filer i hukommelsen (fx "om mig.md") ----
+async function loadMemFiles() {
+  const ul = $("memfiles"); if (!ul) return;
+  const files = await api("/api/memory/files").catch(() => []);
+  ul.innerHTML = files.length ? "" : "<li><small>Ingen filer endnu.</small></li>";
+  for (const f of files) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><label class="small"><input type="checkbox"> altid med</label><button class="ghost" title="Fjern">✕</button>`;
+    li.querySelector("span").textContent = `${f.original || f.name} · ${Math.round(f.chars / 100) / 10} k tegn`;
+    const cb = li.querySelector("input"); cb.checked = f.always;
+    cb.onchange = () => api(`/api/memory/files/${encodeURIComponent(f.name)}/always?on=${cb.checked}`, { method: "POST" });
+    li.querySelector("button").onclick = async () => {
+      if (!confirm(`Fjern ${f.original || f.name} fra hukommelsen? (den gemmes i papirkurven)`)) return;
+      await api("/api/memory/files/" + encodeURIComponent(f.name), { method: "DELETE" }); loadMemFiles();
+    };
+    ul.append(li);
+  }
+}
+$("memfilebtn").onclick = () => $("memfile").click();
+$("memfile").onchange = async (e) => {
+  for (const file of e.target.files) {
+    try {
+      const isText = /\.(md|markdown|txt)$/i.test(file.name);
+      const body = { name: file.name, always: true };
+      if (isText) body.text = await file.text();
+      else body.data_b64 = await new Promise((res, rej) => { const r = new FileReader();
+        r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(file); });
+      await api("/api/memory/files", { method: "POST", body: JSON.stringify(body) });
+      toast(`Jarvis har lært ${file.name}`);
+    } catch (err) { alert(`Kunne ikke tilføje ${file.name}: ${err.message}`); }
+  }
+  e.target.value = ""; loadMemFiles();
+};
 
 async function loadSystem() {
   const s = await api("/api/status"), a = await api("/api/audit?n=30"), b = s.budget;
@@ -395,13 +428,27 @@ async function hudInfo() {
   try {
     const s = await api("/api/status");
     // ny version på PC'en? så genindlæs (også på iPhone), men ikke midt i en samtale
-    if (window.__uiv && s.ui_version && s.ui_version !== window.__uiv && !document.activeElement?.value) location.reload();
-    window.__uiv = window.__uiv || s.ui_version;
     $("hudinfo").textContent = `Modeller: ${s.models.length} · Værktøjer: ${s.tools.length} · Forbrug i dag $${s.budget.today.toFixed(2)}`;
   } catch {}
 }
 hudInfo(); setInterval(hudInfo, 30000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) hudInfo(); });
+// Ny version på PC'en? Tjek hvert 10. sekund og hver gang appen kommer frem igen (iPhone holder den gamle side i
+// hukommelsen). Genindlæs straks, medmindre man er midt i at skrive.
+const UIV = document.querySelector('meta[name="jarvis-ui-version"]')?.content || "";
+async function checkVersion() {
+  try {
+    const v = (await (await fetch("/api/version", { cache: "no-store" })).json()).ui_version;
+    if (UIV && v && v !== UIV) {
+      if (document.activeElement?.value) { window.__pendingReload = true; return; }
+      location.reload();
+    }
+  } catch {}
+}
+setInterval(checkVersion, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkVersion(); hudInfo(); } });
+addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
+addEventListener("focus", checkVersion);
+document.addEventListener("focusout", () => { if (window.__pendingReload && !document.activeElement?.value) location.reload(); });
 
 // ---- selvudvikling ----
 const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet" };
@@ -415,6 +462,7 @@ async function loadSelfdev() {
       const txt = document.createElement("span");
       txt.textContent = `${it.summary} `;
       const st = document.createElement("small"); st.textContent = `(${SD_STATUS[it.status] || it.status}) ${it.files.join(", ")}`;
+      if (it.sensitive?.length) { const w = document.createElement("b"); w.className = "warn"; w.textContent = " ⚠ ændrer følsomme filer – læs grundigt"; st.appendChild(w); }
       txt.appendChild(st);
       const btns = document.createElement("span"); btns.className = "btns";
       const mk = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; btns.appendChild(b); };
@@ -440,3 +488,57 @@ async function loadSelfdev() {
 
 $("facemode")?.addEventListener("change", (e) => setFace(e.target.value));
 if ($("facemode")) $("facemode").value = faceMode;
+
+// ---- v0.8: statusbarer (grafikkort, CPU, RAM, disk, indlæste modeller) ----
+function statBar(label, pct, val, warnAt = 75, hotAt = 90) {
+  const d = document.createElement("div");
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  d.className = "bar" + (p >= hotAt ? " hot" : p >= warnAt ? " warn" : "");
+  const l = document.createElement("span"); l.textContent = label;
+  const t = document.createElement("span"); t.className = "track";
+  const f = document.createElement("span"); f.className = "fill"; f.style.width = p + "%"; t.append(f);
+  const v = document.createElement("span"); v.className = "val"; v.textContent = val;
+  d.append(l, t, v); return d;
+}
+function statGroup(name, bars) {
+  const g = document.createElement("div"); g.className = "grp";
+  const n = document.createElement("div"); n.className = "gname"; n.textContent = name; g.append(n, ...bars); return g;
+}
+function renderStats(el, s, compact) {
+  const out = [];
+  for (const g of s.gpus || []) {
+    const memPct = g.mem_total ? 100 * g.mem_used / g.mem_total : null;
+    const bars = [statBar("GPU", g.util, g.util == null ? "–" : `${Math.round(g.util)} %`),
+      statBar("VRAM", memPct, g.mem_total ? `${(g.mem_used / 1024).toFixed(1)}/${(g.mem_total / 1024).toFixed(0)} GB` : "–", 80, 94),
+      statBar("Temp", g.temp == null ? null : g.temp, g.temp == null ? "–" : `${Math.round(g.temp)} °C`, 75, 85)];
+    if (!compact && g.power != null) bars.push(statBar("Strøm", Math.min(100, g.power / 2), `${Math.round(g.power)} W`, 80, 95));
+    if (!compact && g.fan != null) bars.push(statBar("Blæser", g.fan, `${Math.round(g.fan)} %`, 85, 97));
+    out.push(statGroup(g.name || `GPU ${g.index}`, bars));
+  }
+  const sys = [];
+  if (s.cpu != null) sys.push(statBar("CPU", s.cpu, `${Math.round(s.cpu)} %`));
+  if (s.ram) sys.push(statBar("RAM", 100 * s.ram.used_gb / s.ram.total_gb, `${s.ram.used_gb}/${Math.round(s.ram.total_gb)} GB`, 80, 92));
+  if (s.disk && !compact) sys.push(statBar("Disk", 100 * s.disk.used_gb / s.disk.total_gb, `${s.disk.used_gb}/${s.disk.total_gb} GB`, 85, 95));
+  if (sys.length) out.push(statGroup("System", sys));
+  if (!(s.gpus || []).length && !compact) {
+    const n = document.createElement("div"); n.className = "models"; n.textContent = "Intet NVIDIA-grafikkort fundet (nvidia-smi svarer ikke)."; out.push(n);
+  }
+  const m = document.createElement("div"); m.className = "models";
+  m.textContent = (s.models || []).length ? "Indlæst: " + s.models.map((x) => `${x.name} (${x.vram_gb} GB)`).join(", ") : "Ingen lokal model indlæst lige nu";
+  out.push(m);
+  el.replaceChildren(...out);
+}
+let statsTimer = null;
+async function pollStats() {
+  const hud = $("hudstats"), tab = $("sysstats");
+  const wide = window.matchMedia("(min-width: 901px)").matches;
+  const sysOpen = tab && document.getElementById("tab-system")?.classList.contains("active");
+  if (document.hidden || (!wide && !sysOpen)) return;
+  try {
+    const s = await api("/api/system/stats");
+    if (hud && wide) { renderStats(hud, s, true); hud.hidden = false; }
+    if (tab && sysOpen) renderStats(tab, s, false);
+  } catch { /* stille: status er kun pynt */ }
+}
+pollStats(); statsTimer = setInterval(pollStats, 3000);
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setTimeout(pollStats, 50)));

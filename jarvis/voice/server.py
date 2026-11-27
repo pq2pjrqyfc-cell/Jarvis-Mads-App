@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -197,7 +198,7 @@ def make_handler(token: str, data_dir: Path):
 
         def do_GET(self):
             if self.path == "/health":
-                return self._json(200, {"ok": True, "device": _device(), **_status})
+                return self._json(200, {"ok": True, "pid": os.getpid(), "device": _device(), **_status})
             self._json(404, {})
 
         def do_POST(self):
@@ -226,6 +227,10 @@ def make_handler(token: str, data_dir: Path):
                         if e is None:
                             return self._json(400, {"error": "Optagelsen var for kort. Tal i mindst 3 sekunder."})
                         return self._json(200, {"ok": True, "samples": store.enroll(e)})
+                    if self.path == "/shutdown":   # Jarvis lukker en gammel, efterladt stemmeserver
+                        self._json(200, {"ok": True, "pid": os.getpid()})
+                        threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+                        return
                     if self.path == "/voiceid/reset":
                         store.path.unlink(missing_ok=True)
                         return self._json(200, {"ok": True})
@@ -235,11 +240,60 @@ def make_handler(token: str, data_dir: Path):
     return H
 
 
+class SingleServer(ThreadingHTTPServer):
+    """Kun ÉN stemmeserver pr. port. Standarden (allow_reuse_address) lader på Windows to processer dele
+    porten, og så sloges to kopier om grafikkortet (målt: 6 GB spildt VRAM og 5-10x langsommere svar)."""
+    allow_reuse_address = not sys.platform.startswith("win")   # Linux: ok (TIME_WAIT); Windows: farlig
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def _parent_alive(pid: int) -> bool:
+    if sys.platform.startswith("win"):
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
+        if not h:
+            return False
+        try:
+            return k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT = kører stadig
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _watch_parent() -> None:
+    """Luk stemmeserveren, når Jarvis lukkes (også hvis vinduet bare krydses ned), så den ikke efterlades."""
+    try:
+        pid = int(os.environ.get("JARVIS_PARENT_PID") or 0)
+    except ValueError:
+        return
+    if not pid:
+        return
+    while True:
+        time.sleep(3)
+        if not _parent_alive(pid):
+            print("Jarvis er lukket - stemmeserveren lukker også.", flush=True)
+            os._exit(0)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
     data_dir = Path(os.environ.get("JARVIS_DATA_DIR") or root / "data")
     token = (data_dir / "api_token").read_text(encoding="utf-8").strip()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(token, data_dir))
+    srv = SingleServer(("127.0.0.1", PORT), make_handler(token, data_dir))
+    threading.Thread(target=_watch_parent, daemon=True).start()
     print(f"Jarvis stemmeserver på 127.0.0.1:{PORT} ({_device()})", flush=True)
 
     def warm():  # indlæs modellerne i baggrunden, så første svar er hurtigt

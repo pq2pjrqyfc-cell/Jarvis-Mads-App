@@ -7,11 +7,13 @@ from jarvis.config import load_secrets_file
 from jarvis.server.app import create_app
 
 
-async def test_empty_and_too_long_input_never_reach_model(jarvis, providers):
+async def test_empty_input_never_reaches_model_and_long_input_is_allowed(jarvis, providers):
     a = jarvis.assistant
     assert "hørte" in (await a.handle("   ")).text
-    assert "for lang" in (await a.handle("x" * 9000)).text
     assert not providers["cheap"].calls
+    # lange beskeder er tilladt nu (Mads' ønske) og går til en model med stor kontekst
+    r = await a.handle("ord " * 6000)
+    assert "for lang" not in r.text
 
 
 async def test_kill_switch_blocks_local_commands_too(jarvis):

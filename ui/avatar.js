@@ -68,10 +68,10 @@ export class ParticleAvatar {
       if (v < 38 || taken[Y * N + X]) continue;
       add(x + (Math.random() - 0.5), y + (Math.random() - 0.5), Math.min(1, v / 200) * 0.75, true);
     }
-    // 3) inderlæber og tænder: usynlige i hvile, tegner mundåbningen når han taler
+    // 3) inderlæber: usynlige i hvile, tegner mundåbningen når han taler (ingen tænder, Mads' ønske)
     for (let i = 0; i <= 26; i++) {
       const nx = -0.105 + 0.21 * i / 26;
-      for (const kind of ["innerU", "innerL", "teeth"]) {
+      for (const kind of ["innerU", "innerL"]) {
         const p = this._point(nx, 0.172 - 2.0 * nx * nx, kind === "teeth" ? 0.55 : 0.9, false);
         p.kind = kind; p.amp = 0; this.points.push(p);
       }
@@ -85,13 +85,16 @@ export class ParticleAvatar {
     const upper = rel < 0.006 ? zone * Math.exp(-(((rel + 0.018) / 0.02) ** 2)) : 0;
     const lower = rel > -0.006 ? zone * Math.exp(-(((rel - 0.02) / 0.024) ** 2)) : 0;
     const corner = Math.exp(-(((Math.abs(nx) - 0.115) / 0.03) ** 2)) * Math.exp(-((rel / 0.03) ** 2));
-    const jaw = rel > 0.01 ? Math.min(1, (rel - 0.01) / 0.17) * Math.exp(-((nx / 0.27) ** 2)) : 0;
+    // hele hagen følger kæben (fuld vægt kort under underlæben), så man tydeligt ser, at han taler
+    const jaw = rel > 0.01 ? Math.min(1, (rel - 0.01) / 0.06) * Math.exp(-((nx / 0.27) ** 2)) : 0;
+    // huden mellem næse og overlæbe følger overlæben blødt (aftager op mod næsetippen)
+    const philtrum = rel < -0.006 && rel > -0.1 ? Math.exp(-((nx / 0.09) ** 2)) * (1 - (-rel - 0.006) / 0.094) : 0;
     const cheek = Math.exp(-(((Math.abs(nx) - 0.16) / 0.05) ** 2)) * Math.exp(-(((rel + 0.04) / 0.06) ** 2));
     const gap = zone * Math.exp(-((rel / 0.009) ** 2));
     const lip = Math.max(upper, lower, corner);
     const edge = Math.min(1, Math.hypot(nx / 0.32, ny / 0.45));
     return {
-      x: nx, y: ny, z, v, fill, upper, lower, corner, jaw, gap, cheek, prof, kind: null,
+      x: nx, y: ny, z, v, fill, upper, lower, corner, jaw, gap, cheek, prof, philtrum, kind: null,
       // lille, individuel svævebane: mindst på læber/øjne, lidt mere ude ved kanten, så billedet bevares
       amp: (0.0012 + 0.0035 * edge ** 3) * (1 - 0.85 * lip) * (fill ? 1.4 : 1),
       f1: 0.35 + Math.random() * 0.9, f2: 0.3 + Math.random() * 0.8, f3: 0.25 + Math.random() * 0.7,
@@ -207,13 +210,12 @@ export class ParticleAvatar {
       if (p.kind) {                                    // inderlæber og tænder
         const pr = Math.sqrt(Math.max(0, 1 - (p.x / (0.105 * mw)) ** 2));
         x = p.x * mw * (1 - 0.15 * round);
-        if (p.kind === "innerU") y = p.y - o * 0.012 * pr - 0.004 * round * pr;
-        else if (p.kind === "innerL") y = p.y + o * (0.068 + 0.012 * round) * pr * (1 - 0.7 * fv);
-        else y = p.y + 0.004 + o * 0.006 * pr;
+        if (p.kind === "innerU") y = p.y - o * 0.02 * pr - 0.004 * round * pr;
+        else y = p.y + o * (0.085 + 0.012 * round) * pr * (1 - 0.7 * fv);
         z = p.z + 0.02 * round;
       } else if (o > 0.001 || wide > 0.01 || round > 0.01 || press > 0.01 || fv > 0.01) {
         const sx = Math.sign(p.x) || 1, pr = 0.35 + 0.65 * p.prof;
-        y += o * (0.068 * p.lower * pr + 0.055 * p.jaw - 0.012 * p.upper * pr);
+        y += o * (0.085 * p.lower * pr + 0.09 * p.jaw - 0.02 * p.upper * pr - 0.009 * p.philtrum);
         y += Math.sin(t * 29 + p.seed * 7) * 0.0025 * o * (p.upper + p.lower);   // levende læber
         y += press * (0.006 * p.upper - 0.005 * p.lower);                        // læberne presses sammen
         y -= fv * 0.012 * p.lower;                                               // underlæbe op mod tænderne
@@ -236,7 +238,7 @@ export class ParticleAvatar {
         const rx = p.x / (0.105 * mw);
         if (Math.abs(rx) < 1) {
           const pr2 = Math.sqrt(1 - rx * rx), base = 0.172 - 2.0 * p.x * p.x;
-          const top = base - o * 0.012 * pr2 + 0.004, bot = base + o * 0.068 * pr2 - 0.006;
+          const top = base - o * 0.02 * pr2 + 0.004, bot = base + o * 0.085 * pr2 - 0.006;
           if (y > top && y < bot) cav = 1;
         }
       }
