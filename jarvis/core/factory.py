@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import logging
 import re
 import os
 import secrets
@@ -12,6 +13,8 @@ from pathlib import Path
 from ..config import Config
 from ..events import EventBus
 from ..logging_setup import setup_logging
+
+log = logging.getLogger("jarvis.factory")
 from ..memory.store import MemoryStore
 from ..models.providers import default_providers
 from ..models.router import ModelRouter, UsageLedger
@@ -98,8 +101,11 @@ def build(cfg: Config, providers=None) -> Jarvis:
     router.budget.daily_usd = float(settings.get("daily_budget_usd"))  # samlet dagsloft (Q11)
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
-    from .push import PushManager
-    notifier.push = PushManager(dd)
+    try:  # push kræver 'cryptography'; Jarvis skal kunne starte uden
+        from .push import PushManager
+        notifier.push = PushManager(dd)
+    except ImportError:
+        log.warning("Push slået fra: pakken 'cryptography' mangler (pip install cryptography)")
     reminders = Reminders(dd)
     tasks = TaskManager(dd, assistant, notifier)
     assistant.tasks = tasks
