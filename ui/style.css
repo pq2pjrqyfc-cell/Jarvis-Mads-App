@@ -109,3 +109,15 @@ select { background:#020b12; border:1px solid var(--line); color:var(--text); bo
 .vdots { display:flex; gap:6px; margin:10px 0; }
 .vdots i { width:12px; height:12px; border-radius:50%; background:rgba(15,53,80,.9); }
 .vdots i.ok { background:var(--cyan); box-shadow:0 0 8px var(--cyan); } .vdots i.bad { background:var(--amber); } .vdots i.cur { outline:2px solid var(--cyan); }
+
+/* v0.9: læsbar visning af kodeændringer */
+.diff { flex-shrink:0; min-height:120px; }
+.dbox { width:min(1000px, 100%); max-height:88vh; display:flex; flex-direction:column; }
+.diffbody { flex:1; min-height:200px; overflow:auto; margin-top:10px; background:#020b12; border:1px solid var(--line); border-radius:8px;
+  padding:10px 0; font:13px/1.5 ui-monospace, Consolas, monospace; }
+.diffbody div { white-space:pre-wrap; word-break:break-word; padding:0 12px; }
+.diffbody .dadd { background:rgba(40,200,120,.14); color:#9ff0c4; }
+.diffbody .ddel { background:rgba(255,77,90,.14); color:#ffb3b9; }
+.diffbody .dhunk { color:var(--cyan); opacity:.8; margin-top:6px; }
+.diffbody .dfile { color:var(--amber); font-weight:600; }
+.diffbody .dctx { color:var(--dim); }

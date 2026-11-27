@@ -558,6 +558,22 @@ document.addEventListener("focusout", () => { if (window.__pendingReload && !doc
 
 // ---- selvudvikling ----
 const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet" };
+// v0.9: ændringen vises i et stort, læsbart vindue med farver (grøn = tilføjet, rød = fjernet)
+function showDiff(it, diff) {
+  $("difftitle").textContent = it.summary || "Ændring";
+  $("diffinfo").textContent = `${(it.files || []).join(", ")} · grøn = tilføjet, rød = fjernet`;
+  const body = $("diffbody"); body.replaceChildren();
+  if (!diff.trim()) { body.textContent = "(ingen ændringer)"; }
+  for (const line of diff.split("\n")) {
+    const d = document.createElement("div");
+    d.className = line.startsWith("+++") || line.startsWith("---") ? "dfile" : line.startsWith("@@") ? "dhunk"
+      : line.startsWith("+") ? "dadd" : line.startsWith("-") ? "ddel" : "dctx";
+    d.textContent = line || " "; body.appendChild(d);
+  }
+  $("diffview").hidden = false;
+}
+$("diffclose")?.addEventListener("click", () => ($("diffview").hidden = true));
+$("diffview")?.addEventListener("click", (e) => { if (e.target.id === "diffview") $("diffview").hidden = true; });
 async function loadSelfdev() {
   try {
     const items = await api("/api/selfdev");
@@ -574,7 +590,7 @@ async function loadSelfdev() {
       const mk = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; btns.appendChild(b); };
       mk("Vis", async () => {
         const d = await api(`/api/selfdev/${it.id}/diff`);
-        $("selfdev-diff").textContent = d.diff || "(tom)"; $("selfdev-diff").hidden = false;
+        showDiff(it, d.diff || "");
       });
       const act = async (action, ask) => {
         const pin = prompt(ask); if (!pin) return;
