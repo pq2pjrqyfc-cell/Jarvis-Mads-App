@@ -73,3 +73,23 @@ def test_claude_code_backup_skips_secrets(tmp_path):
     import zipfile
     names = zipfile.ZipFile(backup(tmp_path, tmp_path / "b")).namelist()
     assert "jarvis/a.py" in names and not any("secrets" in n for n in names)
+
+
+def test_only_propose_blocks_auto_apply():
+    from jarvis.core.assistant import _ONLY_PROPOSE as R
+    for t in ("Foreslå en kommentar i README.md – anvend ikke", "lav kun et forslag til style.css",
+              "foreslå en ændring, men læg den ikke ind", "propose it but don't apply"):
+        assert R.search(t), t
+    for t in ("ret fejlen i style.css", "gør scrollbaren tyndere"):
+        assert not R.search(t), t
+
+
+def test_no_auto_flag_refuses_auto_apply(tmp_path, monkeypatch):
+    from jarvis.selfdev import SelfDev, register
+    import tests.test_selfdev as ts
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    root = ts._project(tmp_path)
+    sd = SelfDev(tmp_path / "data", root); sd.auto_enabled = lambda: True
+    reg = ToolRegistry(); register(reg, sd); reg.no_auto = True
+    pid = sd.propose("x", [{"path": "jarvis/hilsen.py", "find": '"hej"', "replace": '"hej hr."'}])["id"]
+    assert "kun om et forslag" in asyncio.run(reg.get("code_apply_auto").handler({"id": pid}))["error"]

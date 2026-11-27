@@ -31,6 +31,9 @@ _TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
 MAX_TOOL_STEPS = 6
 MAX_INPUT_CHARS = 2_000_000   # praktisk talt ubegrænset (Mads' ønske); lange tekster går til modeller med stor kontekst
 APPROVAL_TTL_S = 15 * 60
+_ONLY_PROPOSE = re.compile(r"(anvend|læg|lægge|indfør|udfør|gennemfør|apply)\w*\s+(den |det |dem |ændringen |forslaget )?(ikke|ik)\b"
+                           r"|\bikke\s+(anvende|anvend|lægge den ind|indføre|udføre)|kun (et |som )?forslag|kun foreslå"
+                           r"|uden at (anvende|lægge|indføre)|don'?t apply|only propose", re.I)
 # værktøjer der henter tekst udefra: derefter må Jarvis ikke selv ændre sin kode i samme tur (prompt injection)
 UNTRUSTED_CATEGORIES = frozenset({"web_read", "research", "email_read", "read_file", "calendar_read", "mcp_read",
                                   "mcp_action"})
@@ -143,6 +146,8 @@ class Assistant:
                      images: list[dict] | None = None, guest: bool = False) -> Reply:
         self.guest = guest
         self.tools.tainted = False   # sættes, når indhold udefra (web/mail/filer) er læst i denne tur
+        # "foreslå ... men anvend ikke": så må Jarvis ikke selv lægge ændringen ind (set i test 27-11-2026)
+        self.tools.no_auto = bool(_ONLY_PROPOSE.search(text or ""))
         text = (text or "").strip()
         if images and not text:
             text = "Hvad ser du på billedet?"

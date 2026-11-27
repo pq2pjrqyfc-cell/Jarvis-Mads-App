@@ -49,19 +49,8 @@ def tts_model():
         _status["tts"] = "henter model (første gang ca. 2 GB)"
         d = snapshot_download(repo_id=TTS_REPO, allow_patterns=["*.safetensors", "*.json", "*.txt", "*.pt", "*.model"])
         m = ChatterboxMultilingualTTS.from_local(d, device=_device())
-        dt = os.environ.get("JARVIS_TTS_DTYPE", "fp32").lower()   # bf16/fp16: hurtigere sprogdel (T3) på grafikkortet
-        if dt in ("bf16", "fp16") and _device() == "cuda":
-            import torch
-            try:
-                m.t3.to(dtype=torch.bfloat16 if dt == "bf16" else torch.float16)
-                m.conds.t3.to(device="cuda")
-                with _infer():
-                    w = m.generate("Hej.", language_id="da")
-                if not torch.isfinite(w).all():
-                    raise ValueError("ugyldig lyd")
-            except Exception as e:   # tilbage til fp32, hvis det ikke virker
-                print(f"TTS {dt} virkede ikke ({e}); bruger fp32", file=sys.stderr, flush=True)
-                m.t3.to(dtype=torch.float32); dt = "fp32"
+        # fp32 er målt hurtigst på RTX 4070 (RTF 0,54); bf16/fp16 fejlede med referencestemmen (27-11-2026)
+        dt = "fp32"
         _models["tts"] = m
         _status["tts"] = f"klar ({_device()}, {dt})"
     return _models["tts"]

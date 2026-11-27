@@ -388,6 +388,9 @@ def register(reg: ToolRegistry, sd: SelfDev) -> None:
         if sens:
             return {"error": "Forslaget ændrer følsomme filer (" + ", ".join(sens) + "). Brug code_apply, så "
                              "Mads godkender med PIN."}
+        if getattr(reg, "no_auto", False):
+            return {"error": "Mads bad kun om et forslag. Læg det ikke ind; fortæl ham at det ligger klar under "
+                             "System → Selvudvikling."}
         if getattr(reg, "tainted", False):
             return {"error": "Der er læst indhold udefra (web/mail/filer) i denne samtale. Af sikkerhedshensyn skal "
                              "denne ændring godkendes med code_apply (PIN)."}
