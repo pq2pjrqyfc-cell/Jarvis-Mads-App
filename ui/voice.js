@@ -3,8 +3,9 @@
 // til Googles server. Lokal wake word (openWakeWord) og lokal STT (faster-whisper) er næste fase,
 // jf. docs/DEVELOPMENT_PLAN.md. Mikrofonen er kun aktiv, når brugeren har slået det til.
 export class Voice {
-  constructor({ onLevel, onMouth, onViseme, onWord, onState, onText, tts }) {
-    Object.assign(this, { onLevel, onMouth, onViseme, onWord, onState, onText, tts });
+  constructor({ onLevel, onMouth, onViseme, onWord, onState, onText, tts, stt }) {
+    Object.assign(this, { onLevel, onMouth, onViseme, onWord, onState, onText, tts, stt });
+    this.local = false;  // sand når PC'ens Whisper er klar (så sendes ingen lyd til Google)
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.supported = !!SR; this.SR = SR; this.wake = false; this.busy = false; this.followUntil = 0;
   }
@@ -23,7 +24,70 @@ export class Voice {
       loop();
     } catch { /* ingen mikrofon-adgang */ }
   }
+  // ---------- lokal tale (Whisper på PC'en): optag, stop ved stilhed, send til Jarvis ----------
+  async _stream() {
+    if (this.stream) return this.stream;
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const ac = this.micAc = new AudioContext(), src = ac.createMediaStreamSource(this.stream);
+    this.analyser = ac.createAnalyser(); this.analyser.fftSize = 1024; src.connect(this.analyser);
+    return this.stream;
+  }
+  _level() {
+    const buf = new Uint8Array(this.analyser.fftSize); this.analyser.getByteTimeDomainData(buf); let s = 0;
+    for (const v of buf) s += ((v - 128) / 128) ** 2; return Math.sqrt(s / buf.length);
+  }
+  // optag ét udsagn: starter når der tales (eller med det samme), stopper efter 0,8 sek. stilhed / 10 sek.
+  async _utterance({ waitForSpeech }) {
+    const stream = await this._stream();
+    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((m) => window.MediaRecorder?.isTypeSupported?.(m)) || "";
+    let noise = 0.01; for (let i = 0; i < 5; i++) { noise = Math.max(noise * 0.8, this._level()); await new Promise((r) => setTimeout(r, 20)); }
+    const th = Math.max(0.02, noise * 2.5);
+    if (waitForSpeech) {
+      while (this.wake && !this.busy && this._level() < th) { this.onLevel(this._level() * 4); await new Promise((r) => setTimeout(r, 50)); }
+      if (!this.wake || this.busy) return null;
+    }
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), parts = [];
+    rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start(200);
+    const t0 = Date.now(); let last = Date.now(), spoke = !waitForSpeech ? false : true;
+    while (Date.now() - t0 < 10000) {
+      const l = this._level(); this.onLevel(Math.min(1, l * 4));
+      if (l > th) { last = Date.now(); spoke = true; }
+      if (spoke && Date.now() - last > 800) break;
+      if (!spoke && Date.now() - t0 > 4000) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    rec.stop(); await done; this.onLevel(0);
+    if (!spoke) return null;
+    return new Blob(parts, { type: rec.mimeType || "audio/webm" });
+  }
+  async _localPTT() {
+    this.busy = true; this.onState("listening");
+    try {
+      const blob = await this._utterance({ waitForSpeech: false });
+      if (blob) { this.onState("thinking"); const r = await this.stt(blob); if (r?.text) this.onText(r.text, r.ticket); }
+    } catch (e) { console.warn("lokal tale fejlede", e); }
+    this.busy = false; this.onState("idle");
+  }
+  async _localWake() {
+    while (this.wake) {
+      if (this.busy) { await new Promise((r) => setTimeout(r, 300)); continue; }
+      let blob = null;
+      try { blob = await this._utterance({ waitForSpeech: true }); } catch { await new Promise((r) => setTimeout(r, 1000)); }
+      if (!blob || !this.wake) continue;
+      const r = await this.stt(blob).catch(() => null), t = (r?.text || "").trim();
+      const m = t.match(/^(.*?\b)?(jarvis|javis|jarvi|djarvis)\b[,.!\s]*(.*)$/i);
+      const following = Date.now() < this.followUntil;          // samtalen fortsætter uden wake word (Q5)
+      if (m || (following && t)) {
+        const cmd = m ? m[3] : t;
+        if (cmd) this.onText(cmd, r.ticket); else { this.onState("listening"); this.speak("Ja, hr.?"); }
+        this.followUntil = Date.now() + 20000;
+      }
+    }
+  }
   pushToTalk() {
+    if (this.local) return this._localPTT();
     if (!this.supported) return alert("Denne browser understøtter ikke talegenkendelse. Brug Chrome eller Edge.");
     this._meter(); const r = this._rec(false); this.busy = true; this.onState("listening");
     r.onresult = (e) => this.onText(e.results[0][0].transcript);
@@ -32,6 +96,7 @@ export class Voice {
   }
   setWake(on) {
     this.wake = on; if (!on) { this.wr?.stop(); return; }
+    if (this.local) { this._localWake(); return; }
     if (!this.supported) return alert("Wake word kræver Chrome eller Edge i denne version.");
     this._meter(); this._listenWake();
   }

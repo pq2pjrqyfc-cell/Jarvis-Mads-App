@@ -59,9 +59,17 @@ def main() -> None:
         print(f"  Token til genvejene:             {j.token}")
         print("  Del aldrig token med andre. Brug kun på dit eget netværk.")
     print()
+    from .voice.client import start_voice_server
+    vs = start_voice_server(j.cfg.data_dir)
+    print("  Lokal stemme (Røst + Whisper) starter på grafikkortet..." if vs else
+          "  Lokal stemmeserver er ikke installeret (bruger Piper/browser).")
     if not args.no_browser:
         webbrowser.open(url)
-    uvicorn.run(create_app(j), host=args.host, port=args.port, log_level="warning")
+    try:
+        uvicorn.run(create_app(j), host=args.host, port=args.port, log_level="warning")
+    finally:
+        if vs:
+            vs.terminate()
 
 
 def _tailscale_exe() -> str | None:

@@ -5,6 +5,11 @@ const params = new URLSearchParams(location.search);
 let token = params.get("token") || "";
 try { if (token) localStorage.setItem("jarvis_token", token); else token = localStorage.getItem("jarvis_token") || ""; } catch {}
 if (params.get("token")) history.replaceState(null, "", "/");
+if (!token) {  // fx første gang fra iPhone-hjemmeskærmen, som har sin egen lagring
+  const link = prompt("Indsæt dit Jarvis-link (det med ?token=) eller selve token:") || "";
+  token = (link.match(/token=([^&\s]+)/) || [null, link.trim()])[1];
+  try { localStorage.setItem("jarvis_token", token); } catch {}
+}
 
 const $ = (id) => document.getElementById(id);
 const avatar = new ParticleAvatar($("avatar")); window.jarvisAvatar = avatar;
@@ -31,7 +36,11 @@ const voice = new Voice({
   onLevel: (v) => avatar.setMic(v), onMouth: (v, shape) => avatar.setMouth(v, shape),
   onViseme: (v) => avatar.setViseme(v), onWord: (w, rate) => avatar.speakText(w, rate),
   onState: (s) => showState(s === "idle" ? serverState : s),
-  onText: (t) => send(t),
+  onText: (t, ticket) => send(t, null, ticket),
+  stt: async (blob) => {
+    const r = await fetch("/api/stt", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+    return r.ok ? r.json() : null;
+  },
   tts: async (text) => {
     if (piper === false) return null;
     const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
@@ -41,13 +50,57 @@ const voice = new Voice({
 });
 let piper = null;
 $("mic").onclick = () => voice.pushToTalk();
+// brug PC'ens egen talegenkendelse (Whisper), når den er klar
+async function checkLocalVoice() {
+  try {
+    const s = await api("/api/voice/status"), srv = s.server || {};
+    voice.local = String(srv.stt || "").startsWith("klar");
+    $("voiceinfo") && ($("voiceinfo").textContent = srv.ok
+      ? `Stemmeserver (${srv.device}): tale ${srv.tts}, genkendelse ${srv.stt}, stemme-ID ${srv.voiceid}.`
+      : "Stemmeserveren kører ikke. Jarvis bruger Piper og browserens talegenkendelse.");
+  } catch { voice.local = false; }
+}
+checkLocalVoice(); setInterval(checkLocalVoice, 30000);
+async function loadGcal() {
+  try {
+    const g = await api("/api/google");
+    $("gcalinfo").textContent = g.connected ? "Forbundet. Jarvis kan oprette og flytte aftaler (med din godkendelse)."
+      : g.configured ? "Klar til at forbinde (gøres fra PC'en)." : "Mangler GOOGLE_CLIENT_ID og GOOGLE_CLIENT_SECRET i secrets.env (se guiden).";
+    $("gcalbtn").textContent = g.connected ? "Afbryd Google Kalender" : "Forbind Google Kalender";
+    $("gcalbtn").onclick = async () => {
+      try {
+        if (g.connected) { await api("/api/google/forget", { method: "POST" }); return loadGcal(); }
+        const r = await api("/api/google/connect", { method: "POST" }); window.open(r.url, "_blank");
+        setTimeout(loadGcal, 20000);
+      } catch (e) { toast("Fejl: " + e.message, "warning"); }
+    };
+  } catch {}
+}
+loadGcal();
+$("enroll").onclick = async () => {
+  const pin = prompt("Din PIN (for at gemme din stemme)") || "";
+  try {
+    const stream = await voice._stream(), rec = new MediaRecorder(stream), parts = [];
+    rec.ondataavailable = (e) => parts.push(e.data); const done = new Promise((r) => (rec.onstop = r));
+    toast("Tal nu i 6 sekunder, fx: \"Jarvis, det er mig. Tænd lyset i stuen og fortæl mig vejret.\"");
+    rec.start(); await new Promise((r) => setTimeout(r, 6000)); rec.stop(); await done;
+    const r = await fetch("/api/voiceid/enroll", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Pin": pin }, body: new Blob(parts, { type: rec.mimeType }) });
+    const j = await r.json(); toast(r.ok ? `Din stemme er gemt (${j.samples} prøver). Gør det gerne 3 gange.` : "Fejl: " + (j.detail || j.error), r.ok ? "" : "warning");
+  } catch (e) { toast("Kunne ikke optage: " + e.message, "warning"); }
+};
+$("vidstrict").onchange = async (e) => {
+  const pin = e.target.checked ? null : prompt("Din PIN for at slå stemme-tjek fra");
+  try { await api("/api/settings", { method: "POST", body: JSON.stringify({ voice_id_strict: e.target.checked, pin }) }); }
+  catch (err) { e.target.checked = !e.target.checked; toast("Fejl: " + err.message, "warning"); }
+};
+api("/api/settings").then((s) => { $("vidstrict").checked = !!s.voice_id_strict; }).catch(() => {});
 $("wake").onchange = (e) => voice.setWake(e.target.checked);
 
-async function send(text, images) {
+async function send(text, images, voice_ticket) {
   if (!text.trim() && !images) return;
   addMsg("user", (images ? "📷 " : "") + (text || "Hvad ser du på billedet?"));
   try {
-    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName(), images }) });
+    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName(), images, voice_ticket }) });
     addMsg("jarvis", r.text, r.model + (r.tools_used?.length ? " · " + r.tools_used.join(", ") : ""));
     if (r.approval) askApproval(r.approval);
     if ($("speak").checked) voice.speak(r.text);
@@ -216,8 +269,20 @@ function onNotification(m) {
 $("notifyperm").onclick = async () => {
   if (!("Notification" in window)) return toast("Denne browser understøtter ikke notifikationer.", "warning");
   if (!window.isSecureContext) return toast("Skrivebordsnotifikationer virker kun på PC'en selv (adressen 127.0.0.1).", "warning");
-  const p = await Notification.requestPermission(); toast(p === "granted" ? "Notifikationer slået til." : "Notifikationer blev ikke tilladt.");
+  const p = await Notification.requestPermission();
+  if (p !== "granted") return toast("Notifikationer blev ikke tilladt.");
+  // push: virker også når appen er lukket (iPhone: læg Jarvis på hjemmeskærmen først)
+  try {
+    const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    const { key } = await api("/api/push/key");
+    const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4)), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    await api("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription: sub.toJSON(), device: deviceName() }) });
+    await api("/api/push/test", { method: "POST" });
+    toast("Notifikationer slået til på denne enhed, også når appen er lukket. Du får en test nu.");
+  } catch (e) { toast("Notifikationer slået til (kun mens appen er åben). Push: " + e.message, "warning"); }
 };
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
 
 // ---- indstillinger, integrationer, backup (Q10, Q17, Q18) ----
 async function loadSettings() {

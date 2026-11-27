@@ -43,6 +43,8 @@ class Jarvis:
     reminders: Reminders | None = None
     scheduler: Scheduler | None = None
     selfdev: "selfdev.SelfDev | None" = None
+    voice: object | None = None
+    gcal: object | None = None
 
     def save_security(self) -> None:
         a = self.assistant
@@ -82,6 +84,11 @@ def build(cfg: Config, providers=None) -> Jarvis:
     files_mod.register(tools, ftools)
     computer_mod.register(tools, computer_mod.Computer(), ftools)
     mail_calendar.register(tools)
+    from ..tools import gcal as gcal_mod
+    gcal = gcal_mod.GoogleCalendar(dd)
+    gcal_mod.register(tools, gcal)
+    from ..tools import computer_agent
+    computer_agent.register(tools, router)
     sd = selfdev.SelfDev(dd)
     selfdev.register(tools, sd)
     bus = EventBus()
@@ -91,6 +98,8 @@ def build(cfg: Config, providers=None) -> Jarvis:
     router.budget.daily_usd = float(settings.get("daily_budget_usd"))  # samlet dagsloft (Q11)
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
+    from .push import PushManager
+    notifier.push = PushManager(dd)
     reminders = Reminders(dd)
     tasks = TaskManager(dd, assistant, notifier)
     assistant.tasks = tasks
@@ -124,7 +133,7 @@ def build(cfg: Config, providers=None) -> Jarvis:
     scheduler = Scheduler(dd, reminders, notifier, settings, briefing)
     bridge = MessageBridge(dd, assistant)
     return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge, hue,
-                  settings, notifier, tasks, reminders, scheduler, sd)
+                  settings, notifier, tasks, reminders, scheduler, sd, None, gcal)
 
 
 def _register_task_tools(reg: ToolRegistry, tasks: TaskManager, reminders: Reminders) -> None:

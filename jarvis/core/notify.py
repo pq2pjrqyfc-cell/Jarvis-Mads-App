@@ -20,7 +20,8 @@ from ..events import EventBus
 LEVELS = ("stille", "normal", "detaljeret")
 PRIORITY = {"important": 0, "normal": 1, "detail": 2}
 DEFAULT_SETTINGS: dict[str, Any] = {"status_level": "normal", "briefing_time": "08:00", "briefing": True,
-                                   "daily_budget_usd": 0.5}
+                                   "daily_budget_usd": 0.5, "voice_id_strict": False, "voice_id_threshold": 0.75,
+                                   "wake_word": True}
 
 
 class Settings:
@@ -61,6 +62,7 @@ class Notifier:
         self.file = Path(data_dir) / "notifications.json"
         self.bus, self.settings = bus, settings
         self._lock = threading.Lock()
+        self.push = None  # PushManager, sættes af factory
 
     def _load(self) -> list[dict]:
         try:
@@ -80,6 +82,13 @@ class Notifier:
             items = (self._load() + [n])[-200:]
             self.file.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
         self.bus.publish("notification", text=text, level=level, priority=priority, id=n["id"])
+        if self.push is not None and self.push.subs():  # Q12: også til låst telefon
+            try:
+                import asyncio
+                asyncio.get_running_loop().create_task(
+                    self.push.send("Jarvis", text, urgent=priority == "important"))
+            except RuntimeError:
+                pass  # ingen kørende event loop (fx i tests)
         return n
 
     def recent(self, n: int = 30) -> list[dict]:

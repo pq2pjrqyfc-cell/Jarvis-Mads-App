@@ -23,15 +23,15 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q2 | Tilladelser kan tilpasses, kritiske regler kan ikke omgås | ✅ | Stående tilladelser (med PIN) kun for gule kategorier. Røde kan aldrig frigives |
 | **Q3** | Personlighed: rolig, tør humor, direkte, "hr." | ✅ | `personality.py` |
 | Q3 | Dansk som standard, engelsk når du taler engelsk | ✅ | Systemprompt |
-| Q3 | Mandlig, naturlig dansk stemme | 🟡 | Piper `da_DK-talesyntese` (lokal mandestemme). En mere "britisk Jarvis"-klang kræver en betalt stemme (fx ElevenLabs) |
+| Q3 | Mandlig, naturlig dansk stemme | ✅ | v0.7: Røst-v3 (dansk Chatterbox) lokalt på grafikkortet, Piper som reserve |
 | **Q4** | Hybrid lokal + cloud, model-agnostisk, automatisk modelvalg | ✅ | Gemma 3 lokalt + Gemini, Claude og OpenAI. Router med fallback |
 | Q4 | Abonnement ≠ API | ✅ | Dokumenteret. Nøglerne er sat i `secrets.env` |
-| **Q5** | Wake word "Jarvis" | 🟡 | Virker i browseren (Chrome/Edge), men browserens talegenkendelse sender lyd til Google. Lokalt wake word (openWakeWord) er næste fase |
+| **Q5** | Wake word "Jarvis" | ✅ | v0.7: lokal Whisper på PC'en, virker også på iPhone. Ingen lyd til Google |
 | Q5 | Fortsat samtale uden wake word, standby bagefter | ✅ | 20 sekunders opfølgningsvindue |
 | Q5 | Push-to-talk / knap | ✅ | Mikrofonknappen |
 | Q5 | Baggrundslytning på iPhone/Android | 🚫 | iOS tillader ikke, at en app eller hjemmeside lytter i baggrunden. Brug "Hey Siri → Spørg Jarvis" via Genveje i stedet (iPhone-guiden) |
 | **Q6** | PIN ved følsomme handlinger | ✅ | PBKDF2-hash, kræves ved røde handlinger og ændring af tilladelser |
-| Q6 | Stemmeidentifikation | ⏳ | Næste fase (kræver lokal lydbehandling, se Q5) |
+| Q6 | Stemmeidentifikation | ✅ | v0.7: Resemblyzer stemme-ID, ukendt stemme må kun grønne handlinger |
 | Q6 | Multi-user-arkitektur | 🟡 | Ejer + PIN. Separate profiler for familien er ikke bygget |
 | **Q7** | Markdown-hukommelse `JARVIS_MEMORY.md` + 12 sektioner | ✅ | `data/memory/` med opdelte filer og et samlet overblik |
 | Q7 | Automatisk læring, søg, se, ret, slet, husk/glem | ✅ | Fanen "Hukommelse", kommandoerne "husk …" og "glem …" |
@@ -47,26 +47,26 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q10 | Afslutningsrapport, problemer rapporteres | ✅ | **Nyt:** notifikation med rapport |
 | Q10 | Stille/normal/detaljeret status | ✅ | **Nyt:** under System → Indstillinger |
 | **Q11** | Adaptiv proaktivitet | 🟡 | **Nyt:** påmindelser og morgenbriefing. Jarvis lærer endnu ikke, hvilke beskeder du ignorerer |
-| **Q12** | Notifikationer på tværs af enheder | 🟡 | **Nyt:** vises på alle åbne enheder og som skrivebordsnotifikation på PC'en. Push til en lukket telefon kræver HTTPS (Tailscale), næste fase |
+| **Q12** | Notifikationer på tværs af enheder | ✅ | v0.7: Web Push til låst iPhone/PC via Tailscale HTTPS |
 | Q12 | Enhedsskift (handoff) | 🟡 | Samtale og opgaver ligger centralt, så du kan fortsætte på en anden enhed. Jarvis foreslår ikke selv at skifte |
 | **Q13** | Programmer: åbne | ✅ | **Nyt:** `open_app`, `open_url`, `open_file` (gul: kræver godkendelse) |
 | Q13 | Filer: finde, læse, oprette, redigere | ✅ | **Nyt:** kun i dine egne mapper, med .bak-kopi før overskrivning |
 | Q13 | Browser og research | ✅ | **Nyt:** websøgning og læsning af sider |
-| Q13 | Fuld mus/tastatur-styring af programmer og formularer | ⏳ | Næste fase: et separat, isoleret agent-lag med skærmbilleder (bevidst ikke bygget uden ekstra sikkerhed) |
+| Q13 | Fuld mus/tastatur-styring af programmer og formularer | ✅ | v0.7: computer_agent med skærmbilleder, rød + PIN hver gang |
 | Q13 | Systemadministration og installationer | 🟡 | `system_info` (læs). Installationer gør Jarvis ikke selv |
 | **Q14** | Modulære værktøjer og integrationer | ✅ | Hver integration er sit eget modul og kan slås fra |
 | Q14 | Selvudvidelse (opdage, researche, foreslå værktøjer) | ✅ | v0.5: Jarvis kan læse og ændre sin egen kode via forslag, sandkasse-tests og din PIN. Installerer ikke pakker selv (bevidst) |
 | **Q15** | Billigste model først, eskalering efter opgave | ✅ | Router: lokal → billig → stærk |
 | Q15 | Budgetter dag/uge/måned, alarmer, fallback | ✅ | $1/$5/$15. Kun gratis modeller over budget |
 | Q15 | Forbrug pr. model | ✅ | **Nyt:** vises under System |
-| Q15 | STT/TTS-specialmodeller | 🟡 | TTS lokal (Piper). STT er browserens |
+| Q15 | STT/TTS-specialmodeller | ✅ | v0.7: faster-whisper + Røst lokalt |
 | **Q16.1** | AI-udbydere | ✅ | 4 udbydere + lokal |
 | Q16.2 | Enheder | 🟡 | Se Q1 |
 | Q16.3 | Computer control | 🟡 | Se Q13 |
 | Q16.4 | Internet og browser | ✅ | **Nyt** |
 | Q16.5 | Filer og dokumenter | ✅ | v0.6: tekst, PDF, Word og Excel kan læses |
 | Q16.6 | E-mail | 🔒 | **Nyt:** læs indbakke + send (med godkendelse). Kræver `EMAIL_ADDRESS` og `EMAIL_APP_PASSWORD` i `secrets.env` |
-| Q16.7 | Kalender | 🔒 | **Nyt:** læs aftaler. Kræver `CALENDAR_ICS_URL` i `secrets.env`. Oprettelse af aftaler er næste fase |
+| Q16.7 | Kalender | 🔒 | v0.7: Google Kalender opret/flyt/slet efter guiden. ICS-læsning som før |
 | Q16.8 | Smart home | ✅ | Philips Hue direkte + Home Assistant (🔒 URL/token) |
 | Q16.9 | Kameraer og vision | ✅ | v0.6: kamera/foto-knap i appen, billedet sendes til en model der kan se. Faste kameraer mangler |
 | Q16.10 | Mikrofon, wake word, STT, stemme-ID | 🟡 | Se Q5/Q6 |

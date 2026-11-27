@@ -27,6 +27,7 @@ class ImageIn(BaseModel):
 
 class ChatIn(BaseModel):
     text: str = ""
+    voice_ticket: str | None = None
     device: str = "web"
     model: str | None = None
     images: list[ImageIn] | None = None
@@ -90,6 +91,8 @@ class SettingsIn(BaseModel):
     briefing_time: str | None = None
     briefing: bool | None = None
     daily_budget_usd: float | None = None
+    voice_id_strict: bool | None = None
+    wake_word: bool | None = None
     pin: str | None = None
 
 
@@ -118,7 +121,7 @@ def create_app(j: Jarvis) -> FastAPI:
             j.scheduler.start()  # påmindelser, morgenbriefing, daglig backup
         yield
 
-    app = FastAPI(title="Jarvis", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="Jarvis", version="0.7.0", lifespan=lifespan)
     a = j.assistant
 
     bad_tokens: dict[str, list[float]] = {}
@@ -158,6 +161,11 @@ def create_app(j: Jarvis) -> FastAPI:
         resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
         return resp
 
+    @app.get("/sw.js")
+    def service_worker():  # skal ligge i roden for at gælde hele appen
+        return FileResponse(UI_DIR / "sw.js", media_type="text/javascript",
+                            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
     @app.get("/")
     def index():
         return FileResponse(UI_DIR / "index.html")
@@ -179,7 +187,11 @@ def create_app(j: Jarvis) -> FastAPI:
                 if im.mime not in ("image/jpeg", "image/png", "image/webp", "image/gif") or len(im.data) > 8_000_000:
                     raise HTTPException(400, "Billedet skal være JPG/PNG/WebP og under ca. 6 MB")
                 imgs.append({"mime": im.mime, "data": im.data})
-        r = await a.handle(body.text, body.device, body.model, imgs)
+        guest = False
+        if body.voice_ticket is not None and j.settings.get("voice_id_strict"):
+            # Q6: stemmebeskeder fra en ukendt stemme må kun bruge grønne (ufarlige) handlinger
+            guest = app.state.ticket_owner(body.voice_ticket) is not True
+        r = await a.handle(body.text, body.device, body.model, imgs, guest=guest)
         return r.__dict__
 
     @app.get("/api/status", dependencies=[Depends(auth)])
@@ -261,24 +273,90 @@ def create_app(j: Jarvis) -> FastAPI:
         j.save_security()
         return {"standing_grants": sorted(a.policy.standing_grants)}
 
-    # ---------- lokal tale (Piper) ----------
+    # ---------- lokal tale: Røst (dansk Chatterbox) via stemmeserveren, ellers Piper ----------
+    from ..voice.client import VoiceClient
     from ..voice.tts import PiperTTS
     tts = PiperTTS()
+    vc = VoiceClient(j.token)
+    j.voice = vc
 
     @app.get("/api/tts/info", dependencies=[Depends(auth)])
-    def tts_info():
-        return tts.info()
+    async def tts_info():
+        h = await vc.health(fresh=True)
+        return {**tts.info(), "voice_server": h,
+                "engine": "roest" if h and str(h.get("tts", "")).startswith("klar") else ("piper" if tts.available else "browser")}
 
     @app.post("/api/tts", dependencies=[Depends(auth)])
     async def tts_speak(body: TtsIn):
+        text = PiperTTS.clean(body.text)
+        if not text:
+            raise HTTPException(400, "Ingen tekst")
+        if await vc.ready("tts"):
+            try:
+                return Response(await vc.tts(text), media_type="audio/wav", headers={"X-TTS": "roest"})
+            except Exception:
+                pass  # fald tilbage til Piper
         if not tts.available:
-            raise HTTPException(404, "Piper er ikke installeret")
+            raise HTTPException(404, "Ingen lokal stemme installeret")
         try:
-            return Response(await tts.synth(body.text), media_type="audio/wav")
+            return Response(await tts.synth(text), media_type="audio/wav", headers={"X-TTS": "piper"})
         except ValueError as e:
             raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(500, f"Piper fejlede: {type(e).__name__}")
+
+    # ---------- lokal talegenkendelse + stemme-ID (Q5, Q6, Q15) ----------
+    def _ticket(owner: bool | None) -> str:
+        import hashlib, time as _t
+        exp = int(_t.time()) + 120
+        o = "1" if owner else ("0" if owner is False else "u")
+        sig = hmac.new(j.token.encode(), f"{o}.{exp}".encode(), hashlib.sha256).hexdigest()[:24]
+        return f"{o}.{exp}.{sig}"
+
+    def ticket_owner(t: str | None) -> bool | None:
+        import hashlib, time as _t
+        try:
+            o, exp, sig = (t or "").split(".")
+            good = hmac.new(j.token.encode(), f"{o}.{exp}".encode(), hashlib.sha256).hexdigest()[:24]
+            if not hmac.compare_digest(sig, good) or int(exp) < _t.time():
+                return None
+            return {"1": True, "0": False}.get(o)
+        except ValueError:
+            return None
+    app.state.ticket_owner = ticket_owner
+
+    async def _audio(request: Request) -> bytes:
+        data = await request.body()
+        if not data or len(data) > 20_000_000:
+            raise HTTPException(400, "Ingen eller for meget lyd")
+        return data
+
+    @app.post("/api/stt", dependencies=[Depends(auth)])
+    async def stt(request: Request):
+        if not await vc.ready("stt"):
+            raise HTTPException(503, "Lokal talegenkendelse er ikke klar")
+        try:
+            r = await vc.stt(await _audio(request))
+        except RuntimeError as e:
+            raise HTTPException(500, str(e))
+        sc = r.get("speaker_score")
+        owner = None if sc is None else sc >= float(j.settings.get("voice_id_threshold"))
+        return {"text": r.get("text", ""), "owner": owner, "score": sc, "ticket": _ticket(owner)}
+
+    @app.get("/api/voice/status", dependencies=[Depends(auth)])
+    async def voice_status():
+        return {"server": await vc.health(fresh=True), "voice_id_strict": j.settings.get("voice_id_strict")}
+
+    @app.post("/api/voiceid/enroll", dependencies=[Depends(auth)])
+    async def voice_enroll(request: Request):
+        if a.pin.digest is not None and not a.pin.verify(request.headers.get("X-Pin")):
+            raise HTTPException(403, "Kræver din PIN")
+        try:
+            out = await vc.enroll(await _audio(request))
+        except Exception as e:
+            raise HTTPException(400, str(e))
+        a.audit.record("voiceid_enroll", samples=out.get("samples"))
+        return out
 
     # ---------- baggrundsopgaver, påmindelser, notifikationer (Q10-Q12) ----------
     @app.get("/api/tasks", dependencies=[Depends(auth)])
@@ -342,6 +420,9 @@ def create_app(j: Jarvis) -> FastAPI:
         if vals.get("daily_budget_usd") is not None and float(vals["daily_budget_usd"]) > a.router.budget.daily_usd \
                 and a.pin.digest is not None and not a.pin.verify(body.pin):
             raise HTTPException(403, "At hæve budgettet kræver din PIN")
+        if vals.get("voice_id_strict") is False and j.settings.get("voice_id_strict") \
+                and a.pin.digest is not None and not a.pin.verify(body.pin):
+            raise HTTPException(403, "At slå stemme-tjek fra kræver din PIN")
         try:
             data = j.settings.update(**vals)
             a.router.budget.daily_usd = float(j.settings.get("daily_budget_usd"))
@@ -411,6 +492,60 @@ def create_app(j: Jarvis) -> FastAPI:
             raise HTTPException(400, str(e))
         a.audit.record(f"selfdev_{action}", id=pid, ok=res.get("ok"))
         return res
+
+    # ---------- Google Kalender (Q16.7) ----------
+    def _redirect(request: Request) -> str:
+        return f"http://127.0.0.1:{request.url.port}/api/google/callback"
+
+    @app.get("/api/google", dependencies=[Depends(auth)])
+    def google_info():
+        return {"configured": j.gcal.configured(), "connected": j.gcal.connected}
+
+    @app.post("/api/google/connect", dependencies=[Depends(auth)])
+    def google_connect(request: Request):
+        if request.client and request.client.host not in ("127.0.0.1", "::1"):
+            raise HTTPException(403, "Forbind Google Kalender fra PC'en selv")
+        try:
+            return {"url": j.gcal.auth_url(_redirect(request))}
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/google/callback")
+    async def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        # Ingen token her: Google sender browseren tilbage hertil. Beskyttet af engangs-'state'.
+        from fastapi.responses import HTMLResponse
+        if error or not code:
+            return HTMLResponse(f"<h2>Google Kalender blev ikke forbundet ({error or 'ingen kode'}).</h2>")
+        try:
+            await j.gcal.finish(code, state, _redirect(request))
+        except Exception as e:
+            return HTMLResponse(f"<h2>Fejl: {type(e).__name__}</h2>", status_code=400)
+        a.audit.record("google_connected")
+        return HTMLResponse("<h2>Google Kalender er forbundet. Du kan lukke denne fane.</h2>")
+
+    @app.post("/api/google/forget", dependencies=[Depends(auth)])
+    def google_forget():
+        j.gcal.forget(); a.audit.record("google_forgotten")
+        return {"ok": True}
+
+    # ---------- push til låst telefon (Q12) ----------
+    @app.get("/api/push/key", dependencies=[Depends(auth)])
+    def push_key():
+        return {"key": j.notifier.push.public_key, "devices": len(j.notifier.push.subs())}
+
+    @app.post("/api/push/subscribe", dependencies=[Depends(auth)])
+    async def push_subscribe(request: Request):
+        body = await request.json()
+        try:
+            n = j.notifier.push.subscribe(body.get("subscription") or {}, body.get("device", ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        a.audit.record("push_subscribe", devices=n)
+        return {"ok": True, "devices": n}
+
+    @app.post("/api/push/test", dependencies=[Depends(auth)])
+    async def push_test():
+        return await j.notifier.push.send("Jarvis", "Test: push-notifikationer virker, hr.")
 
     # ---------- Philips Hue ----------
     @app.get("/api/hue", dependencies=[Depends(auth)])

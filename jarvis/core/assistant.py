@@ -118,7 +118,8 @@ class Assistant:
 
     # ---------- hovedindgang ----------
     async def handle(self, text: str, device: str = "web", model_override: str | None = None,
-                     images: list[dict] | None = None) -> Reply:
+                     images: list[dict] | None = None, guest: bool = False) -> Reply:
+        self.guest = guest
         text = (text or "").strip()
         if images and not text:
             text = "Hvad ser du på billedet?"
@@ -235,6 +236,9 @@ class Assistant:
         self.audit.record("policy", tool=name, decision=res.decision.value, risk=res.risk.value, approved=approved)
         if res.decision == Decision.DENY:
             return {"error": res.reason}
+        if getattr(self, "guest", False) and res.risk.value != "green":
+            self.audit.record("guest_blocked", tool=name)
+            return {"error": "Stemmen blev ikke genkendt som ejerens. Kun ufarlige handlinger er tilladt."}
         if res.decision == Decision.NEEDS_APPROVAL and not approved:
             p = PendingApproval(new_approval_id(), name, args, res.risk.value, res.reason, res.require_pin)
             self.pending[p.id] = p

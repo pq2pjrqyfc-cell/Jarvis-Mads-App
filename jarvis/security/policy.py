@@ -30,7 +30,7 @@ class Decision(str, Enum):
 HARD_RED = frozenset({
     "payment", "purchase", "delete_important", "security_change", "permission_change",
     "privilege_escalation", "system_change", "install", "run_script", "irreversible",
-    "share_private_data", "credential_access", "self_modify",
+    "share_private_data", "credential_access", "self_modify", "desktop_agent",
 })
 
 DEFAULT_CATEGORY_RISK: dict[str, Risk] = {

@@ -1,5 +1,14 @@
 # Ændringslog
 
+## v0.7 (2026-11-27): lokal stemme på grafikkortet, push, Google Kalender, mus/tastatur-agent
+- Stemmeserver (eget miljø, scripts/install_voice.bat): Røst-v3 (dansk Chatterbox, CoRal) som stemme,
+  faster-whisper som lokal talegenkendelse, Resemblyzer som stemme-ID. Falder tilbage til Piper/browser.
+- Wake word "Jarvis" og push-to-talk med lokal Whisper (også iPhone), ingen lyd til Google.
+- Stemme-ID: "Lær min stemme" + "Kun min stemme må styre ting" (ukendt stemme = kun grønne handlinger).
+- Web Push til låst iPhone/PC (RFC 8291/8292, krypteret), service worker, token-indtastning på hjemmeskærm-app.
+- Google Kalender: opret/flyt (godkendelse), slet (PIN). Guide: docs/GUIDE_GOOGLE_KALENDER.md.
+- Mus og tastatur-agent med skærmbilleder (rød + PIN hver gang, maks 20 trin, ingen koder/betalinger).
+
 ## v0.6 (2026-11-27): rigtigt ansigt, talende mund, budget 0,50 $, hukommelse i opgaver
 - Dagsbudget 0,50 $ samlet for alle modeller. Betalte modeller springes over, hvis et svar kan sprænge loftet. At hæve loftet kræver PIN.
 - "Start en baggrundsopgave" bruger det, du lige har bedt om. For mange trin fortsætter automatisk i baggrunden, og samtalen huskes.
