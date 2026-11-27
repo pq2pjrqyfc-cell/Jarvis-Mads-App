@@ -59,11 +59,11 @@ def test_memory_api_bad_input_is_400(jarvis):
 
 def test_secrets_file(tmp_path, monkeypatch):
     monkeypatch.delenv("JARVIS_TEST_KEY", raising=False)
-    monkeypatch.setenv("JARVIS_TEST_EXISTING", "fra-miljø")
+    monkeypatch.setenv("JARVIS_TEST_EXISTING", "fra-miljoe")
     f = tmp_path / "secrets.env"
     f.write_text("# kommentar\nJARVIS_TEST_KEY = abc \nJARVIS_TEST_EXISTING=fra-fil\nTOM=\n", encoding="utf-8")
     assert load_secrets_file(f) == ["JARVIS_TEST_KEY"]
-    assert os.environ["JARVIS_TEST_KEY"] == "abc" and os.environ["JARVIS_TEST_EXISTING"] == "fra-miljø"
+    assert os.environ["JARVIS_TEST_KEY"] == "abc" and os.environ["JARVIS_TEST_EXISTING"] == "fra-miljoe"
     monkeypatch.delenv("JARVIS_TEST_KEY")
 
 
