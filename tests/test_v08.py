@@ -67,3 +67,32 @@ def test_themed_scrollbar_and_stats_ui():
     assert "::-webkit-scrollbar-thumb" in css and "scrollbar-color" in css
     html = (ui / "index.html").read_text(encoding="utf-8")
     assert 'id="hudstats"' in html and 'id="sysstats"' in html
+
+
+def test_file_requests_go_to_code_models():
+    # 10-test 27-11: "kommentar i sysstats.py" o.l. gik til gemma3:4b, som opfandt forslags-id'er
+    from jarvis.models.router import classify
+    for t in ("Tilføj en kommentar øverst i jarvis/core/sysstats.py", "Ret en stavefejl i README.md",
+              "Gør scrollbaren 10px i ui/style.css", "Tilføj en REM-linje i start_jarvis.bat",
+              "Lav en docstring i store.py", "Tilføj et punkt i CHANGELOG"):
+        assert classify(t).kind == "code", t
+    assert classify("hvad skal jeg have til aftensmad").kind != "code"
+
+
+def test_invented_proposal_is_retried_and_never_shown(jarvis, providers):
+    import asyncio
+    # første model (chat-profil) opfinder et id; den stærke model gør det også -> ærlig besked i stedet
+    for k in ("local", "cheap", "mid"):
+        providers[k].script = ["Forslaget er oprettet med id 20261127-225724-e973."]
+    providers["strong"].script = ["Forslag 20261127-111111-abcd er lavet i koden."]
+    r = asyncio.run(jarvis.assistant.handle("Kan du gøre hilsenen venligere?"))
+    assert "20261127" not in r.text and "ikke oprettet" in r.text
+    assert providers["strong"].calls, "skulle prøve igen med en kodestærk model"
+
+
+def test_real_answers_are_untouched(jarvis, providers):
+    import asyncio
+    for k in ("local", "cheap", "mid"):
+        providers[k].script = ["Det bliver solskin i morgen, hr."]
+    r = asyncio.run(jarvis.assistant.handle("hvordan bliver vejret"))
+    assert r.text == "Det bliver solskin i morgen, hr."

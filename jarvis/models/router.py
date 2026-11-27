@@ -34,6 +34,11 @@ _CODE = re.compile(r"\b(kode|code|python|javascript|funktion|bug|fejl i koden|sc
 _SELF = re.compile(r"(\b(din|dit|dine|jeres)\s+(mund|læber|ansigt|stemme|avatar|prikker|udseende|kode|funktion\w*)\b"
                    r"|læbesynk|lip.?sync|synkronis|(ret|rette|fikse|fixe|forbedre) (dig|det|det her|de her ting|dem) selv|forbedr (dig|det)( selv)?"
                    r"|kan du (ændre|rette|forbedre|lave om på) (det|dig|din|dit|dine))", re.I)
+# filnavne/stier og ord om Jarvis' egne filer -> altid kodeopgave (lokale småmodeller kalder ikke værktøjer og
+# opfinder ellers forslags-id'er; set i 10-test 27-11-2026)
+_FILES = re.compile(r"(\b[\w./\\-]+\.(py|js|mjs|css|html?|md|bat|ps1|ya?ml|toml|json|txt|cfg|ini|sh)\b"
+                    r"|\b(docstring|kommentar i|readme|changelog|stylesheet|selvudvikl\w*|code_\w+|forslag til (en )?ændring"
+                    r"|din(e)? (egen |egne )?(kode|fil|filer|dokument\w*)|i (din|dit|dine) (kode|fil\w*|dokument\w*))\b)", re.I)
 _SIMPLE = re.compile(r"^(hej|hey|hi|tak|godmorgen|godnat|hvad er klokken|ok|okay)\b", re.I)
 
 
@@ -42,7 +47,7 @@ def classify(text: str, has_image: bool = False) -> TaskProfile:
         return TaskProfile("vision", 1, ("chat", "vision"))
     if len(text) > 20000:   # lang tekst: kun modeller med stor kontekst, ellers bliver den klippet af i stilhed
         return TaskProfile("complex", 2, ("chat", "long_context"))
-    if _CODE.search(text) or _SELF.search(text):
+    if _CODE.search(text) or _SELF.search(text) or _FILES.search(text):
         return TaskProfile("code", 2, ("chat", "code"))
     if _COMPLEX.search(text) or len(text) > 1500:
         return TaskProfile("complex", 2, ("chat",))

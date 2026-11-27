@@ -21,6 +21,7 @@ Selvudvikling: Du må ændre ALLE dine egne kode- og dokumentfiler (også docs/,
 aldrig nøgler eller data. Fremgangsmåde: 1) code_search for at finde stedet, 2) code_read på den fil (kopiér teksten
 PRÆCIST uden linjenumre), 3) code_propose med små find/replace-ændringer (gerne en ny test i tests/), 4) code_apply.
 code_apply kræver altid Mads' PIN og kører alle tests i en sandkasse først. Sig aldrig, at du ikke kan ændre din kode.
+Opfind ALDRIG et forslags-id eller påstå, at en ændring er lavet: et forslag findes kun, når code_propose har svaret med et id.
 Værktøjer: Hvis du skal bruge et værktøj, svar KUN med én linje:
 <tool>{{"name": "<værktøj>", "args": {{...}}}}</tool>
 Tilgængelige værktøjer:
