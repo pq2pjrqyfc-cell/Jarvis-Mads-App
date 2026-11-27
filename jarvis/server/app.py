@@ -9,7 +9,7 @@ import asyncio
 import hmac
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -20,10 +20,16 @@ from ..security.policy import HARD_RED
 UI_DIR = Path(__file__).resolve().parents[2] / "ui"
 
 
+class ImageIn(BaseModel):
+    mime: str
+    data: str  # base64
+
+
 class ChatIn(BaseModel):
-    text: str
+    text: str = ""
     device: str = "web"
     model: str | None = None
+    images: list[ImageIn] | None = None
 
 
 class ApprovalIn(BaseModel):
@@ -83,6 +89,8 @@ class SettingsIn(BaseModel):
     status_level: str | None = None
     briefing_time: str | None = None
     briefing: bool | None = None
+    daily_budget_usd: float | None = None
+    pin: str | None = None
 
 
 class PinOnly(BaseModel):
@@ -110,13 +118,45 @@ def create_app(j: Jarvis) -> FastAPI:
             j.scheduler.start()  # påmindelser, morgenbriefing, daglig backup
         yield
 
-    app = FastAPI(title="Jarvis", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Jarvis", version="0.6.0", lifespan=lifespan)
     a = j.assistant
 
-    def auth(authorization: str = Header(default="")) -> None:
+    bad_tokens: dict[str, list[float]] = {}
+
+    def auth(request: Request, authorization: str = Header(default="")) -> None:
+        import time as _t
+        ip = request.client.host if request.client else "?"
+        recent = [x for x in bad_tokens.get(ip, []) if _t.time() - x < 600]
+        if len(recent) >= 20:  # Q17: mange forkerte tokens fra samme adresse -> midlertidigt spærret
+            raise HTTPException(429, "For mange forkerte forsøg. Prøv igen om 10 minutter.")
         tok = authorization.removeprefix("Bearer ").strip()
         if not hmac.compare_digest(tok, j.token):
+            recent.append(_t.time()); bad_tokens[ip] = recent
+            if len(recent) == 20:
+                a.audit.record("suspicious_many_bad_tokens", ip=ip)
+                j.notifier.notify(f"Advarsel: mange forkerte login-forsøg fra {ip}. Adressen er spærret i 10 minutter.",
+                                  priority="important")
             raise HTTPException(401, "Ugyldigt token")
+
+    def _ui_version() -> str:
+        import hashlib
+        h = hashlib.sha1()
+        for f in sorted(UI_DIR.glob("*.*")):
+            h.update(f.name.encode()); h.update(str(f.stat().st_mtime_ns).encode())
+        return h.hexdigest()[:12]
+
+    @app.middleware("http")
+    async def no_stale_ui(request, call_next):
+        # iPhone/Safari gemmer ellers gamle versioner af appen. "no-cache" = tjek altid om der er en ny (ETag/304).
+        resp = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/ui/"):
+            resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+        # sikkerheds-headere: ingen indlejring i fremmede sider, ingen MIME-gæt, ingen referer-læk af token
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
+        return resp
 
     @app.get("/")
     def index():
@@ -130,13 +170,22 @@ def create_app(j: Jarvis) -> FastAPI:
 
     @app.post("/api/chat", dependencies=[Depends(auth)])
     async def chat(body: ChatIn):
-        r = await a.handle(body.text, body.device, body.model)
+        imgs = None
+        if body.images:
+            if len(body.images) > 4:
+                raise HTTPException(400, "Højst 4 billeder ad gangen")
+            imgs = []
+            for im in body.images:
+                if im.mime not in ("image/jpeg", "image/png", "image/webp", "image/gif") or len(im.data) > 8_000_000:
+                    raise HTTPException(400, "Billedet skal være JPG/PNG/WebP og under ca. 6 MB")
+                imgs.append({"mime": im.mime, "data": im.data})
+        r = await a.handle(body.text, body.device, body.model, imgs)
         return r.__dict__
 
     @app.get("/api/status", dependencies=[Depends(auth)])
     def status():
         from ..models.router import classify
-        return {"state": j.bus.state.value, "owner": j.cfg.owner,
+        return {"state": j.bus.state.value, "owner": j.cfg.owner, "ui_version": _ui_version(),
                 "models": [m.id for m in a.router.candidates(classify("hej med dig"))],
                 "budget": a.router.budget_status(), "tools": [t.name for t in a.tools.all()],
                 "pending": [p.__dict__ for p in a.pending.values()],
@@ -289,11 +338,16 @@ def create_app(j: Jarvis) -> FastAPI:
 
     @app.post("/api/settings", dependencies=[Depends(auth)])
     def settings_set(body: SettingsIn):
+        vals = {k: v for k, v in body.model_dump().items() if v is not None and k != "pin"}
+        if vals.get("daily_budget_usd") is not None and float(vals["daily_budget_usd"]) > a.router.budget.daily_usd \
+                and a.pin.digest is not None and not a.pin.verify(body.pin):
+            raise HTTPException(403, "At hæve budgettet kræver din PIN")
         try:
-            data = j.settings.update(**{k: v for k, v in body.model_dump().items() if v is not None})
+            data = j.settings.update(**vals)
+            a.router.budget.daily_usd = float(j.settings.get("daily_budget_usd"))
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e))
-        a.audit.record("settings_change", **{k: v for k, v in body.model_dump().items() if v is not None})
+        a.audit.record("settings_change", **vals)
         return data
 
     # ---------- backup (Q7, Q8, Q18) ----------

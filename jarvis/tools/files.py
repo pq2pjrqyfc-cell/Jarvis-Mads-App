@@ -31,6 +31,37 @@ def default_roots() -> list[Path]:
     return roots or [home]
 
 
+
+DOC_EXT = {".pdf", ".docx", ".xlsx", ".xlsm"}
+
+
+def read_document(p: Path) -> str:
+    """PDF, Word og Excel -> ren tekst (Q16.5). Kræver pypdf / python-docx / openpyxl (gratis)."""
+    ext = p.suffix.lower()
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            r = PdfReader(str(p))
+            return "\n\n".join(f"[side {i + 1}]\n{(pg.extract_text() or '').strip()}" for i, pg in enumerate(r.pages[:60]))
+        if ext == ".docx":
+            import docx
+            d = docx.Document(str(p))
+            parts = [para.text for para in d.paragraphs if para.text.strip()]
+            for t in d.tables:
+                parts += [" | ".join(c.text.strip() for c in row.cells) for row in t.rows]
+            return "\n".join(parts)
+        import openpyxl
+        wb = openpyxl.load_workbook(str(p), read_only=True, data_only=True)
+        out = []
+        for ws in wb.worksheets[:10]:
+            out.append(f"[ark: {ws.title}]")
+            for row in ws.iter_rows(values_only=True, max_row=500):
+                if any(v is not None for v in row):
+                    out.append("\t".join("" if v is None else str(v) for v in row))
+        return "\n".join(out)
+    except ImportError as e:
+        raise RuntimeError(f"Mangler et gratis læse-modul ({e.name}). Kør: pip install pypdf python-docx openpyxl") from e
+
 class FileTools:
     def __init__(self, roots: list[Path] | None = None, protected: list[Path] | None = None) -> None:
         self.roots = [Path(r).resolve() for r in (roots or default_roots())]
@@ -86,13 +117,16 @@ class FileTools:
                             return {"query": query, "files": hits, "more": True}
         return {"query": query, "files": hits}
 
-    def read(self, path: str) -> dict:
+    def read(self, path: str) -> dict:  # noqa: D401
         p = self.resolve(path)
         if not p.is_file():
             raise FileNotFoundError(f"Filen findes ikke: {p}")
-        if p.suffix.lower() not in TEXT_EXT:
-            return {"path": str(p), "error": f"Jarvis kan endnu kun læse tekstfiler, ikke {p.suffix or 'denne type'}."}
-        text = p.read_text(encoding="utf-8", errors="replace")
+        if p.suffix.lower() in DOC_EXT:
+            text = read_document(p)
+        elif p.suffix.lower() not in TEXT_EXT:
+            return {"path": str(p), "error": f"Jarvis kan ikke læse {p.suffix or 'denne type'} endnu."}
+        else:
+            text = p.read_text(encoding="utf-8", errors="replace")
         return {"path": str(p), "text": text[:MAX_READ], "truncated": len(text) > MAX_READ}
 
     def write(self, path: str, content: str, append: bool = False) -> dict:

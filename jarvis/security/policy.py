@@ -106,6 +106,13 @@ class PinVerifier:
     def __init__(self, salt: bytes | None = None, digest: bytes | None = None) -> None:
         self.salt = salt or os.urandom(16)
         self.digest = digest
+        self.failures = 0          # Q17: beskyttelse mod at gætte PIN
+        self.locked_until = 0.0
+
+    @property
+    def locked(self) -> bool:
+        import time
+        return time.time() < self.locked_until
 
     def set_pin(self, pin: str) -> None:
         if len(pin) < 4 or not pin.isdigit():
@@ -114,9 +121,17 @@ class PinVerifier:
         self.digest = self._hash(pin)
 
     def verify(self, pin: str | None) -> bool:
-        if self.digest is None or not pin:
+        import time
+        if self.digest is None or not pin or self.locked:
             return False
-        return hmac.compare_digest(self._hash(pin), self.digest)
+        ok = hmac.compare_digest(self._hash(pin), self.digest)
+        if ok:
+            self.failures = 0
+        else:
+            self.failures += 1
+            if self.failures >= 5:  # 5 forkerte -> låst 5 min, derefter dobbelt så længe hver gang (maks 1 døgn)
+                self.locked_until = time.time() + min(86400, 300 * 2 ** (self.failures - 5))
+        return ok
 
     def _hash(self, pin: str) -> bytes:
         return hashlib.pbkdf2_hmac("sha256", pin.encode(), self.salt, 200_000)

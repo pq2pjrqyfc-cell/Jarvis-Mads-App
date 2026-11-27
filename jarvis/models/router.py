@@ -86,6 +86,10 @@ class ModelRouter:
         self.budget = budget
         self.ledger = ledger
 
+    def ledger_today(self) -> float:
+        day = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return self.ledger.spent_since(day)
+
     def budget_status(self) -> dict:
         s = self.ledger.summary()
         s["limits"] = {"daily": self.budget.daily_usd, "weekly": self.budget.weekly_usd, "monthly": self.budget.monthly_usd}
@@ -135,7 +139,13 @@ class ModelRouter:
     async def complete(self, system: str, messages: list[dict], task: TaskProfile,
                        override: str | None = None, max_tokens: int = 800) -> Completion:
         errors = []
+        chars = len(system) + sum(len(str(m.get("content", ""))) for m in messages)
         for spec in self.candidates(task, override):
+            if spec.in_per_mtok or spec.out_per_mtok:
+                est = spec.cost(int(chars / 3.5), max_tokens)
+                if self.ledger_today() + est > self.budget.daily_usd:
+                    errors.append(f"{spec.id}: ville overskride dagsbudgettet")
+                    continue
             try:
                 comp = await self.providers[spec.provider].complete(system, messages, spec.model, max_tokens)
                 comp.model_id = spec.id

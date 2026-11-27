@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import os
 import secrets
 from dataclasses import dataclass
@@ -87,10 +88,25 @@ def build(cfg: Config, providers=None) -> Jarvis:
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
     settings = Settings(dd)
     assistant.settings = settings
+    router.budget.daily_usd = float(settings.get("daily_budget_usd"))  # samlet dagsloft (Q11)
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
     reminders = Reminders(dd)
     tasks = TaskManager(dd, assistant, notifier)
+    assistant.tasks = tasks
+
+    async def task_intent(text: str):
+        # "start en baggrundsopgave" (uden mere) -> brug det, brugeren lige har bedt om
+        from .tasks import is_vague
+        t = text.strip()
+        if not re.search(r"baggrunds?opgave|i baggrunden", t, re.I) or not is_vague(t):
+            return None
+        def render(res):
+            if isinstance(res, dict) and res.get("id"):
+                return f"Forstået, hr. Jeg arbejder videre i baggrunden på: {res['goal'][:120]}. Du får besked, når jeg er færdig."
+            return f"Jeg kunne ikke starte opgaven: {res.get('error') if isinstance(res, dict) else res}"
+        return ("task_start", {"goal": t}, render)
+    assistant.intents.append(task_intent)
     _register_task_tools(tools, tasks, reminders)
 
     def briefing() -> str:
@@ -115,7 +131,8 @@ def _register_task_tools(reg: ToolRegistry, tasks: TaskManager, reminders: Remin
     from ..tools.registry import Tool
 
     async def t_start(a):
-        return tasks.start(a.get("goal", ""))
+        # Opgaven får altid samtalen med, så "start en baggrundsopgave" virker uden at gentage sig selv
+        return tasks.start(a.get("goal", ""), context=tasks.a.history[-12:])
 
     async def t_list(_a):
         return tasks.list()[:10]

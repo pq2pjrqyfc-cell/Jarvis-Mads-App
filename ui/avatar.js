@@ -1,7 +1,9 @@
 // Holografisk partikel-avatar bygget direkte fra referencebilledet (Q9).
 // Punkterne samples fra ui/assets/avatar_reference.png, så identiteten er brugerens eget ansigt.
-// v0.5: hver prik svæver for sig selv (egen bane, fase og dybde), og munden er bygget af
-// overlæbe, underlæbe, mundvige og kæbe, der bevæger sig hver for sig efter talens lyd.
+// v0.6: prikkerne aflæses i fuld opløsning (alle prikker i billedet) og suppleres med ekstra prikker
+// mellem dem efter billedets lysstyrke, så ansigtet bliver mere detaljeret og ligner billedet.
+// Svævet er holdt lille, så identiteten bevares. Munden styres af visemer (mundstillinger) fra talen:
+// åbning (kæbe), bred (i/e), rund (o/u), lukket (m/b/p), f/v (underlæbe mod tænder) og s (tænder).
 // Tilstande: standby, listening, thinking, speaking, working, approval, error.
 const TAU = Math.PI * 2;
 
@@ -10,6 +12,8 @@ export class ParticleAvatar {
     this.c = canvas; this.ctx = canvas.getContext("2d");
     this.points = []; this.dust = []; this.state = "standby";
     this.open = 0; this.openTarget = 0; this.shape = 0; this.shapeTarget = 0; this.lastAudio = 0;
+    this.vis = { open: 0, wide: 0, round: 0, closed: 0, fv: 0, teeth: 0 }; this.visT = { ...this.vis };
+    this.synth = null;   // tekstbaseret visem-tidslinje (når browserens stemme bruges)
     this.mic = 0; this.t = 0; this.colors = {
       standby: [0, 200, 255], listening: [60, 230, 255], thinking: [120, 170, 255],
       speaking: [0, 220, 255], working: [0, 255, 200], approval: [255, 180, 40], error: [255, 60, 70] };
@@ -32,36 +36,68 @@ export class ParticleAvatar {
     this.w = r.width; this.h = r.height;
   }
   _sample(img) {
-    const N = 256, off = document.createElement("canvas"); off.width = off.height = N;
+    const N = 512, off = document.createElement("canvas"); off.width = off.height = N;
     const g = off.getContext("2d"); g.drawImage(img, 0, 0, N, N);
-    const d = g.getImageData(0, 0, N, N).data, b = (x, y) => d[(y * N + x) * 4 + 2];
+    const d = g.getImageData(0, 0, N, N).data, B = new Float32Array(N * N);
+    for (let i = 0; i < N * N; i++) B[i] = Math.max(d[i * 4 + 1] * 0.6, d[i * 4 + 2]);
+    // sløret kopi = hvor lyst området er (bruges til de ekstra prikker)
+    const blur = new Float32Array(N * N), R = 4;
+    for (let y = R; y < N - R; y++) for (let x = R; x < N - R; x++) {
+      let s2 = 0; for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) s2 += B[(y + dy) * N + x + dx];
+      blur[y * N + x] = s2 / 25;
+    }
+    const taken = new Uint8Array(N * N), mobile = Math.min(innerWidth, innerHeight) < 600;
+    const add = (x, y, v, fill) => {
+      const nx = x / N - 0.5, ny = y / N - 0.5;
+      this.points.push(this._point(nx, ny, v, fill));
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const X = Math.round(x) + dx, Y = Math.round(y) + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) taken[Y * N + X] = 1; }
+    };
+    // 1) alle de rigtige prikker i billedet (lokale maksima)
     for (let y = 2; y < N - 2; y++) for (let x = 2; x < N - 2; x++) {
-      const v = b(x, y); if (v < 110) continue;
+      const v = B[y * N + x]; if (v < 90) continue;
       let max = true;
       for (let dy = -2; dy <= 2 && max; dy++) for (let dx = -2; dx <= 2; dx++)
-        if ((dx || dy) && b(x + dx, y + dy) > v) { max = false; break; }
-      if (!max) continue;
-      const nx = x / N - 0.5, ny = y / N - 0.5;
-      const z = Math.sqrt(Math.max(0, 1 - (nx / 0.32) ** 2 - (ny / 0.45) ** 2)) * 0.25; // ellipsoide-dybde
-      // ---- mundens anatomi (målt på referencebilledet: smilelinje ~0.172, mundvige ved ±0.12) ----
-      const lineY = 0.172 - 2.0 * nx * nx, rel = ny - lineY;
-      const zone = Math.exp(-((nx / 0.14) ** 2));
-      const upper = rel < 0.006 ? zone * Math.exp(-(((rel + 0.02) / 0.022) ** 2)) : 0;
-      const lower = rel > -0.006 ? zone * Math.exp(-(((rel - 0.022) / 0.026) ** 2)) : 0;
-      const corner = Math.exp(-(((Math.abs(nx) - 0.115) / 0.03) ** 2)) * Math.exp(-((rel / 0.03) ** 2));
-      const jaw = rel > 0.01 ? Math.min(1, (rel - 0.01) / 0.17) * Math.exp(-((nx / 0.27) ** 2)) : 0;
-      const gap = zone * Math.exp(-((rel / 0.009) ** 2));      // prikker lige mellem læberne
-      const lip = Math.max(upper, lower, corner);
-      const edge = Math.min(1, Math.hypot(nx / 0.32, ny / 0.45));  // 0 = midt i ansigtet, 1 = kanten
-      this.points.push({
-        x: nx, y: ny, z, v: v / 255, upper, lower, corner, jaw, gap,
-        // egen svævebane: amplitude større ude ved kanten og mindre på læberne, så ansigtet bevares
-        amp: (0.003 + 0.0065 * edge ** 2) * (1 - 0.75 * lip),
-        f1: 0.35 + Math.random() * 0.9, f2: 0.3 + Math.random() * 0.8, f3: 0.25 + Math.random() * 0.7,
-        s1: Math.random() * TAU, s2: Math.random() * TAU, s3: Math.random() * TAU,
-        tw: 0.8 + Math.random() * 2.4, seed: Math.random() * TAU,
-      });
+        if ((dx || dy) && B[(y + dy) * N + x + dx] > v) { max = false; break; }
+      if (max) add(x, y, v / 255, false);
     }
+    // 2) ekstra, mindre prikker imellem (sekskantet gitter), styrke efter billedets lysstyrke
+    const step = mobile ? 4.6 : 3.6;
+    for (let row = 0, y = 4; y < N - 4; y += step * 0.866, row++) for (let x = 4 + (row % 2) * step / 2; x < N - 4; x += step) {
+      const X = Math.round(x), Y = Math.round(y), v = blur[Y * N + X];
+      if (v < 38 || taken[Y * N + X]) continue;
+      add(x + (Math.random() - 0.5), y + (Math.random() - 0.5), Math.min(1, v / 200) * 0.75, true);
+    }
+    // 3) inderlæber og tænder: usynlige i hvile, tegner mundåbningen når han taler
+    for (let i = 0; i <= 26; i++) {
+      const nx = -0.105 + 0.21 * i / 26;
+      for (const kind of ["innerU", "innerL", "teeth"]) {
+        const p = this._point(nx, 0.172 - 2.0 * nx * nx, kind === "teeth" ? 0.55 : 0.9, false);
+        p.kind = kind; p.amp = 0; this.points.push(p);
+      }
+    }
+  }
+  _point(nx, ny, v, fill) {
+    const z = Math.sqrt(Math.max(0, 1 - (nx / 0.32) ** 2 - (ny / 0.45) ** 2)) * 0.25; // ellipsoide-dybde
+    // ---- mundens anatomi (målt på referencebilledet: smilelinje ~0.172, mundvige ved ±0.12) ----
+    const lineY = 0.172 - 2.0 * nx * nx, rel = ny - lineY;
+    const zone = Math.exp(-((nx / 0.13) ** 2)), prof = Math.sqrt(Math.max(0, 1 - (nx / 0.125) ** 2));
+    const upper = rel < 0.006 ? zone * Math.exp(-(((rel + 0.018) / 0.02) ** 2)) : 0;
+    const lower = rel > -0.006 ? zone * Math.exp(-(((rel - 0.02) / 0.024) ** 2)) : 0;
+    const corner = Math.exp(-(((Math.abs(nx) - 0.115) / 0.03) ** 2)) * Math.exp(-((rel / 0.03) ** 2));
+    const jaw = rel > 0.01 ? Math.min(1, (rel - 0.01) / 0.17) * Math.exp(-((nx / 0.27) ** 2)) : 0;
+    const cheek = Math.exp(-(((Math.abs(nx) - 0.16) / 0.05) ** 2)) * Math.exp(-(((rel + 0.04) / 0.06) ** 2));
+    const gap = zone * Math.exp(-((rel / 0.009) ** 2));
+    const lip = Math.max(upper, lower, corner);
+    const edge = Math.min(1, Math.hypot(nx / 0.32, ny / 0.45));
+    return {
+      x: nx, y: ny, z, v, fill, upper, lower, corner, jaw, gap, cheek, prof, kind: null,
+      // lille, individuel svævebane: mindst på læber/øjne, lidt mere ude ved kanten, så billedet bevares
+      amp: (0.0012 + 0.0035 * edge ** 3) * (1 - 0.85 * lip) * (fill ? 1.4 : 1),
+      f1: 0.35 + Math.random() * 0.9, f2: 0.3 + Math.random() * 0.8, f3: 0.25 + Math.random() * 0.7,
+      s1: Math.random() * TAU, s2: Math.random() * TAU, s3: Math.random() * TAU,
+      tw: 0.8 + Math.random() * 2.4, seed: Math.random() * TAU,
+    };
   }
   _newDust(anywhere = false) {
     const a = Math.random() * TAU, r = 0.28 + Math.random() * 0.35;
@@ -75,6 +111,14 @@ export class ParticleAvatar {
     if (shape !== undefined) { this.shapeTarget = Math.max(-1, Math.min(1, shape)); this.lastAudio = performance.now(); }
   }
   setMic(a) { this.mic = a; }
+  // visem fra lydanalysen: {open, wide, round, closed, fv, teeth} hver 0..1
+  setViseme(v) {
+    for (const k in this.visT) this.visT[k] = Math.max(0, Math.min(1, v[k] || 0));
+    this.openTarget = this.visT.open; this.shapeTarget = this.visT.wide - this.visT.round;
+    this.lastAudio = performance.now();
+  }
+  // browserens stemme: tidslinje af visemer ud fra teksten (startes ved hvert ord)
+  speakText(word, rate = 1) { this.synth = { seq: textVisemes(word), t0: performance.now(), ms: 78 / rate }; }
 
   _hud(cx, cy, S, r, g, b, t) {
     const ctx = this.ctx, col = (a) => `rgba(${r},${g},${b},${a})`;
@@ -124,14 +168,20 @@ export class ParticleAvatar {
     const { ctx, w, h, t } = this, tgt = this.colors[this.state];
     for (let i = 0; i < 3; i++) this.col[i] += (tgt[i] - this.col[i]) * Math.min(1, dt * 4);
     // syntetisk tale, hvis der ikke kommer rigtig lyd (fx browserens stemme)
-    const real = performance.now() - this.lastAudio < 300;
-    if (this.state === "speaking" && !real) {
-      const syl = Math.abs(Math.sin(t * 8.7)) * (0.55 + 0.45 * Math.sin(t * 2.1 + 1)) * (Math.sin(t * 0.9) > -0.85 ? 1 : 0.1);
-      this.openTarget = 0.12 + 0.7 * syl; this.shapeTarget = Math.sin(t * 3.3) * 0.8;
-    } else if (this.state !== "speaking" && !real) { this.openTarget *= 0.8; this.shapeTarget *= 0.9; }
-    const k = this.openTarget > this.open ? 28 : 14;                // hurtig åbning, blødere lukning
-    this.open += (this.openTarget - this.open) * Math.min(1, dt * k);
-    this.shape += (this.shapeTarget - this.shape) * Math.min(1, dt * 12);
+    const now = performance.now(), real = now - this.lastAudio < 250;
+    if (!real && this.synth) {                       // tekstbaseret mund (browserens stemme)
+      const i = Math.floor((now - this.synth.t0) / this.synth.ms), v = this.synth.seq[i];
+      if (v) Object.assign(this.visT, v); else { this.synth = null; }
+    }
+    if (!real && !this.synth) for (const k2 in this.visT) this.visT[k2] *= 0.75;
+    // koartikulation: hurtig ind i en stilling, blødere ud; lukning (m/b/p) går ekstra hurtigt
+    for (const k2 in this.vis) {
+      const up = this.visT[k2] > this.vis[k2], rate = k2 === "closed" ? 40 : up ? 30 : 16;
+      this.vis[k2] += (this.visT[k2] - this.vis[k2]) * Math.min(1, dt * rate);
+    }
+    const V = this.vis;
+    this.open = V.open * (1 - 0.9 * V.closed) * (1 - 0.6 * V.fv);
+    this.shape = V.wide - V.round;
 
     ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(2,6,12,0.38)"; ctx.fillRect(0, 0, w, h);
     const S = Math.min(w * 0.8, h * 0.86), cx = w / 2, cy = h * 0.5;
@@ -141,7 +191,9 @@ export class ParticleAvatar {
     const yaw = Math.sin(t * 0.35) * 0.18 + (this.state === "thinking" ? Math.sin(t * 1.3) * 0.08 : 0);
     const pitch = Math.sin(t * 0.27) * 0.06 - this.open * 0.015, breath = 1 + Math.sin(t * 1.2) * 0.008;
     const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const scanY = ((t * 0.35) % 1.2) - 0.6, o = this.open, round = Math.max(0, -this.shape), wide = Math.max(0, this.shape);
+    const scanY = ((t * 0.35) % 1.2) - 0.6, o = this.open, round = V.round, wide = V.wide;
+    const mw = 1 + 0.22 * wide - 0.35 * round;                          // mundens bredde
+    const press = V.closed, fv = V.fv;
     const energy = this.state === "thinking" || this.state === "working" ? 1.8 : this.state === "listening" ? 1.3 : 1;
     const tint = this._tint(r, g, b);
     ctx.globalCompositeOperation = "lighter";
@@ -151,15 +203,25 @@ export class ParticleAvatar {
       let x = p.x + Math.sin(t * p.f1 + p.s1) * A;
       let y = p.y + Math.sin(t * p.f2 + p.s2) * A * 0.8;
       let z = p.z + Math.sin(t * p.f3 + p.s3) * A * 2.5;
-      // 2) munden: læber, mundvige og kæbe hver for sig
-      if (o > 0.001 || this.shape) {
-        const sx = Math.sign(p.x) || 1;
-        y += o * (0.06 * p.lower + 0.042 * p.jaw - 0.016 * p.upper);
-        y += Math.sin(t * 31 + p.seed * 7) * 0.004 * o * (p.upper + p.lower);     // levende læber
-        x -= sx * (0.028 * round * (p.corner + 0.45 * (p.upper + p.lower))) * (0.4 + o);
-        x += sx * 0.018 * wide * p.corner * (0.5 + o);
-        y -= 0.008 * wide * p.corner;
-        z += 0.03 * round * (p.upper + p.lower) * (0.4 + o);
+      // 2) munden: kæbe, læber, mundvige og kinder hver for sig
+      if (p.kind) {                                    // inderlæber og tænder
+        const pr = Math.sqrt(Math.max(0, 1 - (p.x / (0.105 * mw)) ** 2));
+        x = p.x * mw * (1 - 0.15 * round);
+        if (p.kind === "innerU") y = p.y - o * 0.012 * pr - 0.004 * round * pr;
+        else if (p.kind === "innerL") y = p.y + o * (0.068 + 0.012 * round) * pr * (1 - 0.7 * fv);
+        else y = p.y + 0.004 + o * 0.006 * pr;
+        z = p.z + 0.02 * round;
+      } else if (o > 0.001 || wide > 0.01 || round > 0.01 || press > 0.01 || fv > 0.01) {
+        const sx = Math.sign(p.x) || 1, pr = 0.35 + 0.65 * p.prof;
+        y += o * (0.068 * p.lower * pr + 0.055 * p.jaw - 0.012 * p.upper * pr);
+        y += Math.sin(t * 29 + p.seed * 7) * 0.0025 * o * (p.upper + p.lower);   // levende læber
+        y += press * (0.006 * p.upper - 0.005 * p.lower);                        // læberne presses sammen
+        y -= fv * 0.012 * p.lower;                                               // underlæbe op mod tænderne
+        z += press * 0.012 * (p.upper + p.lower) + 0.035 * round * (p.upper + p.lower + p.corner);
+        x -= sx * 0.03 * round * (p.corner + 0.5 * (p.upper + p.lower) * Math.abs(p.x) / 0.12);
+        x += sx * 0.02 * wide * (p.corner + 0.4 * p.cheek);
+        y -= 0.01 * wide * (p.corner + 0.5 * p.cheek);
+        x -= sx * 0.006 * round * p.cheek;
       }
       if (this.state === "error") x += (Math.random() - 0.5) * 0.006;
       const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;
@@ -168,9 +230,24 @@ export class ParticleAvatar {
       let a = p.v * (0.5 + 0.5 * Math.sin(t * p.tw + p.seed * 3) ** 2);
       if (this.state === "working" && Math.abs(p.y - scanY) < 0.03) a = 1.4;
       if (this.state === "listening") a *= 0.8 + this.mic * 1.5;
-      a *= 1 - 0.75 * o * p.gap;                                                  // mundåbningen bliver mørk
-      a *= 1 + 0.5 * o * (p.upper + p.lower);                                     // læberne lyser når han taler
-      const sz = (2.0 + p.v * 3.4) * persp * (S / 600);
+      // mundhulen: prikker der ligger mellem inderlæberne bliver næsten usynlige
+      let cav = 0;
+      if (!p.kind && o > 0.03) {
+        const rx = p.x / (0.105 * mw);
+        if (Math.abs(rx) < 1) {
+          const pr2 = Math.sqrt(1 - rx * rx), base = 0.172 - 2.0 * p.x * p.x;
+          const top = base - o * 0.012 * pr2 + 0.004, bot = base + o * 0.068 * pr2 - 0.006;
+          if (y > top && y < bot) cav = 1;
+        }
+      }
+      if (p.kind) a = p.kind === "teeth" ? 0.5 * Math.min(1, o * 2.2) * (0.4 + 0.6 * (V.teeth + wide)) : Math.min(1, o * 4) * 0.95;
+      else {
+        a *= 1 - 0.85 * Math.min(1, o * 1.4) * p.gap;                             // mundåbningen bliver mørk
+        if (cav) a *= 0.08;
+        if (p.fill) a *= 0.7;
+        a *= 1 + 0.45 * o * (p.upper + p.lower);                                  // læberne lyser når han taler
+      }
+      const sz = (p.fill ? 1.0 + p.v * 1.6 : 1.4 + p.v * 2.8) * persp * (S / 600);
       ctx.globalAlpha = Math.min(1, a);
       ctx.drawImage(tint, px - sz, py - sz, sz * 2, sz * 2);
     }
@@ -192,4 +269,21 @@ export class ParticleAvatar {
     g2.globalCompositeOperation = "lighter"; g2.globalAlpha = 0.5; g2.drawImage(this.sprite, 8, 8, 16, 16);
     this._tk = key; this._tc = c; return c;
   }
+}
+
+// Dansk tekst -> visemer (bruges kun når der ikke er rigtig lyd at analysere)
+const VIS = {
+  a: { open: 0.85, wide: 0.25 }, æ: { open: 0.7, wide: 0.5 }, e: { open: 0.45, wide: 0.7 }, i: { open: 0.25, wide: 0.9 },
+  y: { open: 0.25, round: 0.7 }, o: { open: 0.55, round: 0.85 }, u: { open: 0.25, round: 1 }, å: { open: 0.6, round: 0.8 },
+  ø: { open: 0.4, round: 0.7 }, m: { closed: 1 }, b: { closed: 1 }, p: { closed: 1 }, f: { fv: 1, open: 0.1 },
+  v: { fv: 1, open: 0.1 }, w: { round: 0.8, open: 0.2 }, s: { teeth: 1, open: 0.12, wide: 0.5 }, z: { teeth: 1, open: 0.12, wide: 0.5 },
+  c: { teeth: 1, open: 0.12, wide: 0.4 }, j: { open: 0.2, wide: 0.6 }, l: { open: 0.3, teeth: 0.5 }, t: { open: 0.2, teeth: 0.7 },
+  d: { open: 0.25, teeth: 0.6 }, n: { open: 0.2, teeth: 0.5 }, r: { open: 0.3 }, g: { open: 0.35 }, k: { open: 0.3 },
+  h: { open: 0.4 }, " ": { open: 0.05 },
+};
+export function textVisemes(text) {
+  const out = [];
+  for (const ch of (text || "").toLowerCase()) { const v = VIS[ch]; if (v) out.push({ open: 0, wide: 0, round: 0, closed: 0, fv: 0, teeth: 0, ...v }); }
+  out.push({ open: 0, wide: 0, round: 0, closed: 0, fv: 0, teeth: 0 });
+  return out;
 }

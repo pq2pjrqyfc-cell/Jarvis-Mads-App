@@ -64,11 +64,11 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q16.2 | Enheder | 🟡 | Se Q1 |
 | Q16.3 | Computer control | 🟡 | Se Q13 |
 | Q16.4 | Internet og browser | ✅ | **Nyt** |
-| Q16.5 | Filer og dokumenter | 🟡 | **Nyt:** tekstfiler. Word, Excel og PDF kan åbnes, men ikke læses endnu |
+| Q16.5 | Filer og dokumenter | ✅ | v0.6: tekst, PDF, Word og Excel kan læses |
 | Q16.6 | E-mail | 🔒 | **Nyt:** læs indbakke + send (med godkendelse). Kræver `EMAIL_ADDRESS` og `EMAIL_APP_PASSWORD` i `secrets.env` |
 | Q16.7 | Kalender | 🔒 | **Nyt:** læs aftaler. Kræver `CALENDAR_ICS_URL` i `secrets.env`. Oprettelse af aftaler er næste fase |
 | Q16.8 | Smart home | ✅ | Philips Hue direkte + Home Assistant (🔒 URL/token) |
-| Q16.9 | Kameraer og vision | ⏳ | Modellerne kan se billeder, men upload og kamera i appen mangler |
+| Q16.9 | Kameraer og vision | ✅ | v0.6: kamera/foto-knap i appen, billedet sendes til en model der kan se. Faste kameraer mangler |
 | Q16.10 | Mikrofon, wake word, STT, stemme-ID | 🟡 | Se Q5/Q6 |
 | Q16.11 | Taleoutput og lip-sync | ✅ | |
 | Q16.12 | Notifikationer | 🟡 | Se Q12 |
@@ -76,11 +76,11 @@ Tests: 69 automatiske tests, alle bestået. Afsnit 2 viser, hvad v0.4 tilføjede
 | Q16.14 | Generisk integrationslag | ✅ | Værktøjsregister. iPhone-bro via Genveje |
 | Q16.15 | Sikkerhed: auth, permissions, secrets, audit, revokering | ✅ | **Nyt:** slå hver integration til/fra (til igen kræver PIN) |
 | **Q17** | Separat sikkerhedslag, audit-log, nødstop | ✅ | Hash-kædet audit-log, kill switch |
-| Q17 | Mistænkelig aktivitet | 🟡 | Prompt injection opdages og blokeres. Ingen adfærdsovervågning |
+| Q17 | Mistænkelig aktivitet | ✅ | Prompt injection blokeres. v0.6: PIN-lås efter 5 forsøg, spærring + advarsel ved mange forkerte login |
 | **Q18** | Fallback til anden model/udbyder | ✅ | **Nyt:** også ved tomme svar |
 | Q18 | Genoptag fra checkpoint | ✅ | **Nyt:** baggrundsopgaver gemmes efter hvert trin |
 | Q18 | Gendan fra backup | 🟡 | Backups laves dagligt. Gendannelse er manuel (udpak zip-filen) |
-| Q18 | Lærer af fejl (lessons learned) | 🟡 | Fejl logges. Skrives ikke automatisk i hukommelsen |
+| Q18 | Lærer af fejl (lessons learned) | ✅ | v0.6: værktøjsfejl skrives i hukommelsen under 'Lessons Learned' |
 | **Q19** | Tests, dokumentation, rollback | ✅ | 80 tests, git-historik, CHANGELOG, rollback af kodeændringer |
 | Q19 | Isoleret test af nye skills før brug | ✅ | v0.5: alle tests køres i en sandkasse-kopi, før en kodeændring lægges ind |
 | **Q20** | Research, blueprint, autonom faseopdelt implementering | ✅ | `docs/RESEARCH.md`, `PROJECT_BLUEPRINT.md`, `DEVELOPMENT_PLAN.md` |

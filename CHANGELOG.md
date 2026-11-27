@@ -1,5 +1,15 @@
 # Ændringslog
 
+## v0.6 (2026-11-27): rigtigt ansigt, talende mund, budget 0,50 $, hukommelse i opgaver
+- Dagsbudget 0,50 $ samlet for alle modeller. Betalte modeller springes over, hvis et svar kan sprænge loftet. At hæve loftet kræver PIN.
+- "Start en baggrundsopgave" bruger det, du lige har bedt om. For mange trin fortsætter automatisk i baggrunden, og samtalen huskes.
+- Ollama Cloud (OLLAMA_API_KEY) som ny udbyder (gemma4, gpt-oss) til 0 $ i budgettet.
+- Avatar: 3.500 prikker aflæst fra billedet, mindre svæv, inderlæber/tænder/mundhule, 6 visemer fra lydanalyse.
+- Stemme: Jarvis-klang, roligere Piper-tempo, valgfri britisk stemme til engelske svar.
+- Billeder fra kamera/foto, læsning af PDF/Word/Excel, "lessons learned" ved fejl.
+- Sikkerhed: PIN-lås efter 5 forsøg, spærring ved mange forkerte tokens, sikkerheds-headere.
+- iPhone: appen henter altid nyeste version og genindlæser selv efter en opdatering.
+
 ## v0.5 (2026-11-27): Hue-fejl, nyt Jarvis-udseende, selvudvikling
 - Hue: lyskommandoer ("sluk stuelyset", "tænd lyset i stuen") udføres nu direkte uden AI-model, så den lokale model
   ikke kan påstå at have slukket uden at gøre det. Bedre rum-genkendelse ("stuelyset" -> "Stue lys").

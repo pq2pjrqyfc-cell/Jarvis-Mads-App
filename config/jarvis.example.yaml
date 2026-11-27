@@ -5,8 +5,8 @@ language: "da"
 data_dir: "data"
 
 budget:
-  daily_usd: 1.00
-  weekly_usd: 5.00
+  daily_usd: 0.50          # samlet for ALLE modeller pr. dag
+  weekly_usd: 3.50
   monthly_usd: 15.00
   approval_over_usd: 0.25   # enkeltopgaver over dette beløb kræver godkendelse
 
@@ -15,6 +15,9 @@ models:
   # Priser (USD pr. million tokens) er vejledende og bruges til budgettet; tjek udbyderens prisside.
   # Lokal model via Ollama (gratis). Gemma 3 12B passer til et RTX 4070 (12 GB) og klarer hverdagschat på dansk.
   - {id: "local/gemma3",            provider: "ollama",    model: "gemma3:12b",         tier: 1, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, vision]}
+  # Ollama Cloud (kræver OLLAMA_API_KEY i secrets.env). Abonnement/gratis plan, ikke pr. token -> 0 $ i budgettet.
+  - {id: "ollama/gemma4",           provider: "ollama_cloud", model: "gemma4:31b",     tier: 1, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, vision]}
+  - {id: "ollama/gpt-oss",          provider: "ollama_cloud", model: "gpt-oss:120b",   tier: 2, in_per_mtok: 0.0,  out_per_mtok: 0.0,  caps: [chat, tools, code, long_context]}
   - {id: "gemini/flash",            provider: "gemini",    model: "gemini-flash-latest", tier: 1, in_per_mtok: 0.30, out_per_mtok: 2.50, caps: [chat, vision, long_context]}
   - {id: "openai/mini",             provider: "openai",    model: "gpt-5-mini",         tier: 1, in_per_mtok: 0.25, out_per_mtok: 2.00, caps: [chat, vision, tools]}
   - {id: "anthropic/haiku",         provider: "anthropic", model: "claude-haiku-5-5",   tier: 1, in_per_mtok: 1.00, out_per_mtok: 5.00, caps: [chat, vision, tools]}

@@ -17,9 +17,30 @@ MAX_CHARS = 1500
 
 
 class PiperTTS:
+    # Rolig, Jarvis-agtig fremførelse: lidt langsommere, korte pauser mellem sætninger.
+    LENGTH_SCALE = os.environ.get("PIPER_LENGTH_SCALE", "1.06")
+    SENTENCE_SILENCE = os.environ.get("PIPER_SENTENCE_SILENCE", "0.22")
+
     def __init__(self, exe: Path | None = None, voice: Path | None = None) -> None:
         self.exe = exe or self._find_exe()
         self.voice = voice or self._find_voice()
+        self.voice_en = self._find_english()
+
+    def _find_english(self) -> Path | None:
+        """Valgfri britisk stemme (fx en_GB-alan-medium.onnx i piper\\voices) til svar på engelsk."""
+        base = (self.exe.parent if self.exe else self._home() / "piper") / "voices"
+        en = sorted(base.glob("en_GB-*.onnx")) if base.exists() else []
+        pref = [v for v in en if "alan" in v.name] or en
+        return pref[0] if pref else None
+
+    @staticmethod
+    def looks_english(text: str) -> bool:
+        words = re.findall(r"[a-zæøå']+", text.lower())
+        if not words or re.search(r"[æøå]", text.lower()):
+            return False
+        en = sum(w in {"the", "and", "is", "you", "i", "to", "of", "it", "sir", "a", "your", "are", "what", "this"} for w in words)
+        da = sum(w in {"og", "er", "jeg", "du", "det", "at", "en", "til", "på", "med", "hr", "ikke", "har", "kan"} for w in words)
+        return en > da
 
     @staticmethod
     def _home() -> Path:
@@ -49,7 +70,8 @@ class PiperTTS:
         return bool(self.exe and self.voice)
 
     def info(self) -> dict:
-        return {"available": self.available, "voice": self.voice.stem if self.voice else None}
+        return {"available": self.available, "voice": self.voice.stem if self.voice else None,
+                "voice_en": self.voice_en.stem if self.voice_en else None}
 
     @staticmethod
     def clean(text: str) -> str:
@@ -67,7 +89,9 @@ class PiperTTS:
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "out.wav"
             # Teksten sendes via stdin, aldrig som kommandolinje-argument (ingen shell, ingen injection).
-            subprocess.run([str(self.exe), "--model", str(self.voice), "--output_file", str(out)],
+            voice = self.voice_en if (self.voice_en and self.looks_english(text)) else self.voice
+            subprocess.run([str(self.exe), "--model", str(voice), "--output_file", str(out),
+                            "--length_scale", self.LENGTH_SCALE, "--sentence_silence", self.SENTENCE_SILENCE],
                            input=text.encode("utf-8"), capture_output=True, timeout=60, check=True,
                            cwd=str(self.exe.parent))
             return out.read_bytes()

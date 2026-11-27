@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import threading
 import time
@@ -30,6 +31,32 @@ MAX_PARALLEL = 3
 TASK_PROMPT = ("Du arbejder nu SELVSTÆNDIGT i baggrunden på en opgave for {owner}. Brug værktøjerne trin for trin, "
                "verificér resultaterne, og prøv en anden metode hvis noget fejler. Når opgaven er løst, svar UDEN "
                "værktøj med en kort afslutningsrapport (hvad du fandt/gjorde, og evt. hvad der mangler).")
+
+
+_VAGUE = re.compile(r"^(start(e)?|lav|kør|opret)?\s*(en|et)?\s*(ny\s*)?(baggrunds?opgave|opgave(n)? i baggrunden|baggrundsjob)?\s*"
+                    r"(om|med|for)?\s*(det|den|dette|det jeg (lige )?(har )?(sagde|skrev|bad om|fortalt( dig)?)|"
+                    r"det samme|det vi (lige )?(talte|snakkede) om|det har jeg lige fortalt dig|ovenstående|det)?[.!\s]*$", re.I)
+
+
+def is_vague(goal: str) -> bool:
+    g = (goal or "").strip()
+    return not g or len(g) < 6 or bool(_VAGUE.match(g))
+
+
+def last_request(context: list[dict]) -> str:
+    """Seneste rigtige ønske fra brugeren i samtalen (springer 'start en baggrundsopgave' o.l. over)."""
+    for m in reversed(context or []):
+        c = str(m.get("content", "")).strip()
+        if m.get("role") == "user" and c and not is_vague(c) and not re.search(r"baggrundsopgave|det har jeg lige", c, re.I):
+            return c[:2000]
+    return ""
+
+
+def with_context(goal: str, context: list[dict]) -> str:
+    if not context:
+        return goal
+    lines = [f"{'Bruger' if m['role'] == 'user' else 'Jarvis'}: {str(m['content'])[:600]}" for m in context[-10:]]
+    return f"OPGAVE: {goal}\n\nSamtalen indtil nu (til kontekst):\n" + "\n".join(lines)
 
 
 class TaskManager:
@@ -65,8 +92,13 @@ class TaskManager:
         return [self.public(t) for t in sorted(self.tasks.values(), key=lambda t: -t["created"])]
 
     # ---------- styring ----------
-    def start(self, goal: str) -> dict:
+    def start(self, goal: str, context: list[dict] | None = None, messages: list[dict] | None = None) -> dict:
         goal = (goal or "").strip()
+        context = [m for m in (context or []) if m.get("content")]
+        if is_vague(goal):  # "start en baggrundsopgave", "det jeg lige sagde" ...
+            last = last_request(context)
+            if last:
+                goal = last if not goal else f"{last}\n(Brugerens tilføjelse: {goal})"
         if not goal:
             raise ValueError("Opgaven mangler en beskrivelse")
         active = [t for t in self.tasks.values() if t["status"] in ("running", "queued")]
@@ -74,7 +106,7 @@ class TaskManager:
             raise RuntimeError(f"Der kører allerede {len(active)} opgaver. Vent til en er færdig.")
         t = {"id": uuid.uuid4().hex[:8], "goal": goal[:2000], "status": "queued", "created": time.time(),
              "updated": time.time(), "steps": [], "result": None, "model": None, "awaiting": None,
-             "messages": [{"role": "user", "content": goal[:2000]}]}
+             "messages": messages or [{"role": "user", "content": with_context(goal[:2000], context)}]}
         self.tasks[t["id"]] = t
         self._save()
         self._spawn(t["id"])

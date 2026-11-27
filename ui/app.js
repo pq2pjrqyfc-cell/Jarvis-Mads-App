@@ -29,6 +29,7 @@ function addMsg(who, text, meta = "") {
 // ---- tale ----
 const voice = new Voice({
   onLevel: (v) => avatar.setMic(v), onMouth: (v, shape) => avatar.setMouth(v, shape),
+  onViseme: (v) => avatar.setViseme(v), onWord: (w, rate) => avatar.speakText(w, rate),
   onState: (s) => showState(s === "idle" ? serverState : s),
   onText: (t) => send(t),
   tts: async (text) => {
@@ -42,16 +43,29 @@ let piper = null;
 $("mic").onclick = () => voice.pushToTalk();
 $("wake").onchange = (e) => voice.setWake(e.target.checked);
 
-async function send(text) {
-  if (!text.trim()) return;
-  addMsg("user", text);
+async function send(text, images) {
+  if (!text.trim() && !images) return;
+  addMsg("user", (images ? "📷 " : "") + (text || "Hvad ser du på billedet?"));
   try {
-    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName() }) });
+    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName(), images }) });
     addMsg("jarvis", r.text, r.model + (r.tools_used?.length ? " · " + r.tools_used.join(", ") : ""));
     if (r.approval) askApproval(r.approval);
     if ($("speak").checked) voice.speak(r.text);
   } catch (e) { if (e.message !== "401") addMsg("jarvis", "Forbindelsen til kernen fejlede: " + e.message); }
 }
+// ---- billeder: kamera/foto (iPhone åbner selv kamera eller fotoalbum) ----
+$("cam").onclick = () => $("camfile").click();
+$("camfile").onchange = async () => {
+  const f = $("camfile").files[0]; $("camfile").value = ""; if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f), k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const data = c.toDataURL("image/jpeg", 0.85).split(",")[1];
+    const q = $("msg").value; $("msg").value = "";
+    send(q, [{ mime: "image/jpeg", data }]);
+  } catch (e) { toast("Kunne ikke læse billedet: " + e.message, "warning"); }
+};
 $("chat").onsubmit = (e) => { e.preventDefault(); const v = $("msg").value; $("msg").value = ""; send(v); };
 
 function deviceName() { return /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? "mobile" : "desktop"; }
@@ -297,10 +311,14 @@ tickClock(); setInterval(tickClock, 10000);
 async function hudInfo() {
   try {
     const s = await api("/api/status");
+    // ny version på PC'en? så genindlæs (også på iPhone), men ikke midt i en samtale
+    if (window.__uiv && s.ui_version && s.ui_version !== window.__uiv && !document.activeElement?.value) location.reload();
+    window.__uiv = window.__uiv || s.ui_version;
     $("hudinfo").textContent = `Modeller: ${s.models.length} · Værktøjer: ${s.tools.length} · Forbrug i dag $${s.budget.today.toFixed(2)}`;
   } catch {}
 }
-hudInfo(); setInterval(hudInfo, 60000);
+hudInfo(); setInterval(hudInfo, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) hudInfo(); });
 
 // ---- selvudvikling ----
 const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet" };

@@ -29,8 +29,8 @@ class ModelSpec:
 
 @dataclass
 class Budget:
-    daily_usd: float = 1.0
-    weekly_usd: float = 5.0
+    daily_usd: float = 0.5
+    weekly_usd: float = 3.5
     monthly_usd: float = 15.0
     approval_over_usd: float = 0.25
 

@@ -19,7 +19,8 @@ from ..events import EventBus
 
 LEVELS = ("stille", "normal", "detaljeret")
 PRIORITY = {"important": 0, "normal": 1, "detail": 2}
-DEFAULT_SETTINGS: dict[str, Any] = {"status_level": "normal", "briefing_time": "08:00", "briefing": True}
+DEFAULT_SETTINGS: dict[str, Any] = {"status_level": "normal", "briefing_time": "08:00", "briefing": True,
+                                   "daily_budget_usd": 0.5}
 
 
 class Settings:
@@ -44,6 +45,11 @@ class Settings:
             if not (0 <= int(h) < 24 and 0 <= int(m) < 60):
                 raise ValueError("Tid skal være TT:MM")
             kw["briefing_time"] = f"{int(h):02d}:{int(m):02d}"
+        if kw.get("daily_budget_usd") is not None:
+            v = float(kw["daily_budget_usd"])
+            if not 0 <= v <= 20:
+                raise ValueError("Dagsbudget skal være mellem 0 og 20 dollars")
+            kw["daily_budget_usd"] = round(v, 2)
         with self._lock:
             self.data.update({k: v for k, v in kw.items() if k in DEFAULT_SETTINGS})
             self.file.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")

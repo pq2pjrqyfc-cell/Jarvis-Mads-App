@@ -68,6 +68,44 @@ class OfflineProvider:
         return Completion(text, _estimate(system + last), _estimate(text))
 
 
+# ---------- billeder (Q16.9): en besked kan have "images": [{"mime": "image/jpeg", "data": <base64>}] ----------
+def _plain(m: dict) -> dict:
+    return {"role": m["role"], "content": m["content"]}
+
+
+def fmt_ollama(messages: list[dict]) -> list[dict]:
+    return [{**_plain(m), "images": [i["data"] for i in m["images"]]} if m.get("images") else _plain(m) for m in messages]
+
+
+def fmt_openai(messages: list[dict]) -> list[dict]:
+    out = []
+    for m in messages:
+        if m.get("images"):
+            out.append({"role": m["role"], "content": [{"type": "text", "text": m["content"]}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['data']}"}} for i in m["images"]]})
+        else:
+            out.append(_plain(m))
+    return out
+
+
+def fmt_anthropic(messages: list[dict]) -> list[dict]:
+    out = []
+    for m in messages:
+        if m.get("images"):
+            out.append({"role": m["role"], "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": i["mime"], "data": i["data"]}}
+                for i in m["images"]] + [{"type": "text", "text": m["content"]}]})
+        else:
+            out.append(_plain(m))
+    return out
+
+
+def fmt_gemini(messages: list[dict]) -> list[dict]:
+    return [{"role": "model" if m["role"] == "assistant" else "user",
+             "parts": [{"text": m["content"]}] + [{"inline_data": {"mime_type": i["mime"], "data": i["data"]}}
+                                                 for i in m.get("images") or []]} for m in messages]
+
+
 class OllamaProvider:
     name = "ollama"
 
@@ -91,10 +129,57 @@ class OllamaProvider:
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post(f"{self.base}/api/chat", json={
                 "model": model, "stream": False,
-                "messages": [{"role": "system", "content": system}, *messages],
+                "messages": [{"role": "system", "content": system}, *fmt_ollama(messages)],
                 "options": {"num_predict": max_tokens}})
         if r.status_code != 200:
             raise _err("ollama", r)
+        d = r.json()
+        return Completion(d["message"]["content"], d.get("prompt_eval_count", 0), d.get("eval_count", 0))
+
+
+class OllamaCloudProvider:
+    """Ollama Cloud (store modeller på ollama.com) med OLLAMA_API_KEY. Opret nøglen på https://ollama.com/settings/keys.
+
+    Ollama Cloud afregnes pr. abonnement (har en gratis plan med forbrugsgrænser), ikke pr. token,
+    så modellerne tæller 0 $ i dagsbudgettet. Hvis et modelnavn er udgået, vælges en afløser fra /api/tags.
+    """
+    name = "ollama_cloud"
+    base = "https://ollama.com"
+
+    def __init__(self) -> None:
+        self.alias: dict[str, str] = {}
+
+    def available(self) -> bool:
+        return bool(os.environ.get("OLLAMA_API_KEY"))
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {os.environ.get('OLLAMA_API_KEY', '')}"}
+
+    async def _replacement(self, c: httpx.AsyncClient, model: str) -> str | None:
+        r = await c.get(f"{self.base}/api/tags", headers=self._headers())
+        if r.status_code != 200:
+            return None
+        family = model.split(":")[0].rstrip("0123456789.")
+        names = [m.get("name") or m.get("model") for m in r.json().get("models", [])]
+        same = [n for n in names if n and n.startswith(family)]
+        return sorted(same)[-1] if same else None
+
+    async def complete(self, system, messages, model, max_tokens=800) -> Completion:
+        async with httpx.AsyncClient(timeout=180) as c:
+            for _ in range(2):
+                m = self.alias.get(model, model)
+                r = await c.post(f"{self.base}/api/chat", headers=self._headers(), json={
+                    "model": m, "stream": False,
+                    "messages": [{"role": "system", "content": system}, *fmt_ollama(messages)],
+                    "options": {"num_predict": max_tokens}})
+                if r.status_code == 404:
+                    new = await self._replacement(c, model)
+                    if new and new != m:
+                        self.alias[model] = new
+                        continue
+                break
+        if r.status_code != 200:
+            raise _err("ollama_cloud", r)
         d = r.json()
         return Completion(d["message"]["content"], d.get("prompt_eval_count", 0), d.get("eval_count", 0))
 
@@ -134,7 +219,7 @@ class OpenAIProvider(_Resolving):
 
     async def _complete(self, system, messages, model, max_tokens=800) -> Completion:
         body = {"model": model, "max_completion_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system}, *messages]}
+                "messages": [{"role": "system", "content": system}, *fmt_openai(messages)]}
         if _reasoning_model(model):
             # Tænkende modeller bruger skjulte "reasoning"-tokens af samme loft. Uden ekstra plads
             # bliver svaret tomt (set på Mads' PC: openai/mini svarede ingenting i testen).
@@ -159,7 +244,7 @@ class AnthropicProvider(_Resolving):
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post("https://api.anthropic.com/v1/messages", headers={
                 "x-api-key": Config.secret("ANTHROPIC_API_KEY") or "", "anthropic-version": "2023-06-01"},
-                json={"model": model, "max_tokens": max_tokens, "system": system, "messages": messages})
+                json={"model": model, "max_tokens": max_tokens, "system": system, "messages": fmt_anthropic(messages)})
         if r.status_code != 200:
             raise _err("anthropic", r)
         d = r.json()
@@ -175,8 +260,7 @@ class GeminiProvider(_Resolving):
         return bool(Config.secret("GEMINI_API_KEY"))
 
     async def _complete(self, system, messages, model, max_tokens=800) -> Completion:
-        contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
-                    for m in messages]
+        contents = fmt_gemini(messages)
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -230,5 +314,5 @@ async def _discover(name: str, model: str) -> str | None:
 
 
 def default_providers() -> dict[str, Provider]:
-    return {p.name: p for p in (OfflineProvider(), OllamaProvider(), OpenAIProvider(),
+    return {p.name: p for p in (OfflineProvider(), OllamaProvider(), OllamaCloudProvider(), OpenAIProvider(),
                                 AnthropicProvider(), GeminiProvider())}

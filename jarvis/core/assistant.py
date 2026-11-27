@@ -61,6 +61,7 @@ class Assistant:
         self.history: list[dict] = []
         self.pending: dict[str, PendingApproval] = {}
         self.settings = None          # sættes af factory (statusniveau)
+        self.tasks = None             # sættes af factory (baggrundsopgaver)
         self.approval_hooks: list = []  # kaldes efter en godkendt handling er udført (fx baggrundsopgaver)
         # Faste kommandoer uden AI-model (fx "sluk lyset i stuen"): hurtige, gratis og kan ikke "lade som om".
         # Hver intent: async funktion(tekst) -> (værktøj, args, svar-funktion) eller None.
@@ -116,8 +117,11 @@ class Assistant:
         return None
 
     # ---------- hovedindgang ----------
-    async def handle(self, text: str, device: str = "web", model_override: str | None = None) -> Reply:
+    async def handle(self, text: str, device: str = "web", model_override: str | None = None,
+                     images: list[dict] | None = None) -> Reply:
         text = (text or "").strip()
+        if images and not text:
+            text = "Hvad ser du på billedet?"
         if not text:
             return Reply("Jeg hørte ikke noget, hr.")
         if len(text) > MAX_INPUT_CHARS:
@@ -131,11 +135,11 @@ class Assistant:
         self._expire_pending()
         try:
             self.memory.log_conversation(self.cfg.owner, text, device)
-            reply = self._local_command(text) or await self._fast_intent(text)
+            reply = None if images else (self._local_command(text) or await self._fast_intent(text))
             if reply:
                 self._push(text, reply.text)
             else:
-                reply = await self._model_turn(text, model_override)
+                reply = await self._model_turn(text, model_override, images)
                 self._auto_learn(text)
                 self._budget_alert()
             self.memory.log_conversation("Jarvis", reply.text)
@@ -190,9 +194,12 @@ class Assistant:
                 await on_step(name, result, msgs)
         return {"text": "", "model": model, "used": used, "approval": None, "messages": msgs, "exhausted": True}
 
-    async def _model_turn(self, text: str, override: str | None) -> Reply:
-        task = classify(text)
-        msgs = self.history[-12:] + [{"role": "user", "content": text}]
+    async def _model_turn(self, text: str, override: str | None, images: list[dict] | None = None) -> Reply:
+        task = classify(text, has_image=bool(images))
+        user = {"role": "user", "content": text}
+        if images:
+            user["images"] = images[:4]
+        msgs = self.history[-12:] + [user]
         out = await self.run_loop(self.system_prompt(text), msgs, task, override)
         p = out["approval"]
         if p is not None:
@@ -202,8 +209,19 @@ class Assistant:
             self._push(text, msg)
             return Reply(msg, out["model"], approval=p.__dict__, tools_used=out["used"])
         if out.get("exhausted"):
-            return Reply("Opgaven krævede for mange trin. Sig 'start en baggrundsopgave', så arbejder jeg videre i ro.",
-                         out["model"], tools_used=out["used"])
+            tasks = getattr(self, "tasks", None)
+            if tasks is not None:
+                try:
+                    t = tasks.start(text, context=self.history[-12:],
+                                    messages=[{"role": m["role"], "content": m["content"]} for m in out["messages"]])
+                    msg = ("Det kræver flere trin, så jeg arbejder videre i baggrunden, hr. "
+                           f"Du får besked, når opgaven er færdig (fanen Opgaver, id {t['id']}).")
+                except Exception as e:  # fx for mange opgaver i gang
+                    msg = f"Det kræver flere trin, og jeg kunne ikke starte en baggrundsopgave: {e}"
+            else:
+                msg = "Opgaven krævede for mange trin. Sig 'start en baggrundsopgave', så arbejder jeg videre i ro."
+            self._push(text, msg)
+            return Reply(msg, out["model"], tools_used=out["used"])
         self._push(text, out["text"])
         return Reply(out["text"], out["model"], tools_used=out["used"])
 
@@ -227,6 +245,7 @@ class Assistant:
             return out
         except Exception as e:
             self.audit.record("tool_error", tool=name, error=str(e)[:200])
+            self._lesson(name, e)
             return {"error": f"{type(e).__name__}: {e}"}
 
     async def resolve_approval(self, approval_id: str, approve: bool, pin: str | None = None) -> Reply:
@@ -273,6 +292,20 @@ class Assistant:
             self.audit.record("approval_expired", id=pid, tool=p.tool)
 
     # ---------- hjælpere ----------
+    def _lesson(self, tool: str, e: Exception) -> None:
+        """Q18: fejl skrives som 'lessons learned' i hukommelsen (én gang pr. værktøj og fejltype)."""
+        key = f"{tool}:{type(e).__name__}"
+        seen = getattr(self, "_lessons_seen", set())
+        if key in seen:
+            return
+        seen.add(key); self._lessons_seen = seen
+        try:
+            self.memory.remember(f"Værktøjet {tool} fejlede med {type(e).__name__}: {str(e)[:160]}. "
+                                 "Prøv en anden metode eller tjek forudsætningen næste gang.",
+                                 section="Lessons Learned", tags=["fejl", tool])
+        except Exception:
+            log.exception("kunne ikke gemme lesson")
+
     def _push(self, user: str, assistant: str) -> None:
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
         self.history = self.history[-40:]
