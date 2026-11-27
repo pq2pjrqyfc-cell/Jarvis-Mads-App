@@ -610,11 +610,15 @@ function statGroup(name, bars) {
   const g = document.createElement("div"); g.className = "grp";
   const n = document.createElement("div"); n.className = "gname"; n.textContent = name; g.append(n, ...bars); return g;
 }
+const gpuHist = {};
 function renderStats(el, s, compact) {
   const out = [];
   for (const g of s.gpus || []) {
     const memPct = g.mem_total ? 100 * g.mem_used / g.mem_total : null;
-    const bars = [statBar("GPU", g.util, g.util == null ? "–" : `${Math.round(g.util)} %`),
+    // GPU-belastning vises som glidende gennemsnit (~15 sek.): korte spidser, mens Jarvis svarer, er normale
+    const key = "g" + g.index; if (g.util != null && (el.id === "hudstats" || !matchMedia("(min-width: 901px)").matches)) { const h = (gpuHist[key] = gpuHist[key] || []); h.push(g.util); if (h.length > 5) h.shift(); }
+    const avg = gpuHist[key]?.length ? gpuHist[key].reduce((x, y) => x + y, 0) / gpuHist[key].length : g.util;
+    const bars = [statBar("GPU", avg, g.util == null ? "–" : `${Math.round(avg)} %`, 85, 97),
       statBar("VRAM", memPct, g.mem_total ? `${(g.mem_used / 1024).toFixed(1)}/${(g.mem_total / 1024).toFixed(0)} GB` : "–", 80, 94),
       statBar("Temp", g.temp == null ? null : g.temp, g.temp == null ? "–" : `${Math.round(g.temp)} °C`, 75, 85)];
     if (!compact && g.power != null) bars.push(statBar("Strøm", Math.min(100, g.power / 2), `${Math.round(g.power)} W`, 80, 95));
