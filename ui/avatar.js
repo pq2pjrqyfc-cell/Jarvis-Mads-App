@@ -197,7 +197,7 @@ export class ParticleAvatar {
     const energy = this.state === "thinking" || this.state === "working" ? 1.8 : this.state === "listening" ? 1.3 : 1;
     const tint = this._tint(r, g, b);
     ctx.globalCompositeOperation = "lighter";
-    for (const p of this.points) {
+    for (const p of (this.hideFace ? [] : this.points)) {   // 3D-hovedet tegner ansigtet selv, når det er valgt
       // 1) hver prik svæver i sin egen lille 3D-bane
       const A = p.amp * energy;
       let x = p.x + Math.sin(t * p.f1 + p.s1) * A;

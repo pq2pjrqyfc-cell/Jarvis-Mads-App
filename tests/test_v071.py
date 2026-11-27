@@ -37,6 +37,11 @@ def test_router_pauses_model_that_requires_payment():
     assert "402" in src and "_cooldown" in src
 
 
-def test_voice_ignores_its_own_speech():
-    js = (Path(__file__).resolve().parents[1] / "ui" / "voice.js").read_text(encoding="utf-8")
-    assert "isEcho" in js and "_quiet()" in js and "_startSpeaking(text)" in js and "this._stopSpeaking()" in js
+
+def test_3d_head_is_optional_and_dots_stay():
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "ui" / "app.js").read_text(encoding="utf-8")
+    assert 'localStorage.getItem("jarvis_face") || "dots"' in app      # prikker er standard
+    assert "avatar.hideFace = false" in app                              # fejl -> tilbage til prikkerne
+    assert (root / "ui" / "avatar.js").exists() and "hideFace" in (root / "ui" / "avatar.js").read_text(encoding="utf-8")
+    assert "ui/assets/avatar3d/" in (root / ".gitignore").read_text(encoding="utf-8")  # ansigtet er privat

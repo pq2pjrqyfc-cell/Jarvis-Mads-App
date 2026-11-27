@@ -13,6 +13,24 @@ if (!token) {  // fx første gang fra iPhone-hjemmeskærmen, som har sin egen la
 
 const $ = (id) => document.getElementById(id);
 const avatar = new ParticleAvatar($("avatar")); window.jarvisAvatar = avatar;
+// Ansigt: prikker (standard) eller 3D-hovedet fra Meshy. Valget gemmes på denne enhed. Prik-ansigtet slettes aldrig,
+// og mangler 3D-filen eller fejler den, går vi automatisk tilbage til prikkerne.
+let head3d = null;
+async function setFace(mode) {
+  try { localStorage.setItem("jarvis_face", mode); } catch {}
+  if ($("facemode")) $("facemode").value = mode;
+  if (mode !== "3d") { head3d?.show(false); return; }
+  try {
+    if (!head3d) { const { Head3D } = await import("./avatar3d.js"); head3d = await new Head3D(document.querySelector(".stage"), avatar).load(); }
+    head3d.show(true);
+  } catch (e) {
+    console.warn("3D-hoved kunne ikke indlæses", e); head3d?.show(false); avatar.hideFace = false;
+    try { localStorage.setItem("jarvis_face", "dots"); } catch {}
+    if ($("facemode")) $("facemode").value = "dots";
+  }
+}
+let faceMode = "dots"; try { faceMode = localStorage.getItem("jarvis_face") || "dots"; } catch {}
+if (faceMode === "3d") setFace("3d");
 const LABELS = { standby: "Standby", listening: "Lytter", thinking: "Tænker", speaking: "Taler",
   working: "Arbejder", approval: "Kræver godkendelse", error: "Opmærksomhed" };
 let serverState = "standby";
@@ -419,3 +437,6 @@ async function loadSelfdev() {
     }
   } catch {}
 }
+
+$("facemode")?.addEventListener("change", (e) => setFace(e.target.value));
+if ($("facemode")) $("facemode").value = faceMode;

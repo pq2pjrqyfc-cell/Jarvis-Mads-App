@@ -8,21 +8,27 @@ export class Voice {
     this.local = false;  // sand når PC'ens Whisper er klar (så sendes ingen lyd til Google)
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.supported = !!SR; this.SR = SR; this.wake = false; this.busy = false; this.followUntil = 0;
-    // Ekko-værn: mens Jarvis taler (og 0,8 sek. efter, pga. rumklang) lytter vi ikke, og tekst der ligner
-    // det Jarvis selv lige har sagt, bliver smidt væk. Så tror den ikke, at dens egen stemme er dig.
-    this.speaking = false; this.quietUntil = 0; this.lastSaid = ""; this.lastSaidAt = 0;
+    this.talking = false; this.quietUntil = 0; this.lastSaid = "";
   }
-  _quiet() { return this.speaking || Date.now() < this.quietUntil; }
-  _startSpeaking(text) { this.speaking = true; this.lastSaid = text || ""; this.lastSaidAt = Date.now(); this.wr?.abort?.(); }
-  _stopSpeaking() { this.speaking = false; this.quietUntil = Date.now() + 800; this.lastSaidAt = Date.now(); }
-  // true hvis det hørte mest består af ord, Jarvis selv lige har sagt (ekko fra højttaleren)
-  isEcho(heard) {
-    if (!this.lastSaid || Date.now() - this.lastSaidAt > 15000) return false;
-    const norm = (t) => t.toLowerCase().replace(/[^a-zæøå0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 1);
-    const said = new Set(norm(this.lastSaid)), h = norm(heard);
-    if (!h.length) return false;
-    const hit = h.filter((w) => said.has(w)).length;
-    return hit / h.length >= 0.6 && hit >= Math.min(2, h.length);
+  // ---------- Jarvis må ikke høre sig selv ----------
+  // Mikrofonen er "døv", fra Jarvis begynder at svare, til lidt efter han er færdig
+  // (rumklang + højttalerens forsinkelse, især Bluetooth). Browserens ekkodæmpning fanger ikke
+  // altid lyd afspillet via Web Audio, så vi kan ikke stole på den alene.
+  _deaf() { return this.talking || Date.now() < this.quietUntil; }
+  _startTalk(text) {
+    this.talking = true; this.lastSaid = String(text || "");
+    try { this.wr?.abort(); } catch {}   // browser-genkendelse: smid alt, der er hørt indtil nu
+  }
+  _endTalk() {
+    const lat = this.ac ? ((this.ac.outputLatency || 0) + (this.ac.baseLatency || 0)) * 1000 : 0;
+    this.talking = false; this.quietUntil = Date.now() + 700 + lat; this.followUntil = Date.now() + 20000;
+  }
+  // sikkerhedsnet: er teksten næsten de samme ord, som Jarvis lige har sagt, er det ekko
+  _isEcho(t) {
+    const words = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+    const said = new Set(words(this.lastSaid)), heard = words(t);
+    if (heard.length < 3 || !said.size || Date.now() > this.quietUntil + 8000) return false;
+    return heard.filter((w) => said.has(w)).length / heard.length >= 0.6;
   }
   _rec(continuous) {
     const r = new this.SR(); r.lang = "da-DK"; r.continuous = continuous; r.interimResults = false; return r;
@@ -30,7 +36,7 @@ export class Voice {
   async _meter() {
     if (this.analyser) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const ac = new AudioContext(), src = ac.createMediaStreamSource(stream);
       this.analyser = ac.createAnalyser(); this.analyser.fftSize = 512; src.connect(this.analyser);
       const buf = new Uint8Array(this.analyser.fftSize);
@@ -58,19 +64,16 @@ export class Voice {
     let noise = 0.01; for (let i = 0; i < 5; i++) { noise = Math.max(noise * 0.8, this._level()); await new Promise((r) => setTimeout(r, 20)); }
     const th = Math.max(0.02, noise * 2.5);
     if (waitForSpeech) {
-      while (this.wake && (this.busy || this._quiet() || this._level() < th)) {
-        this.onLevel(this._quiet() ? 0 : this._level() * 4); await new Promise((r) => setTimeout(r, 50));
-      }
-      if (!this.wake) return null;
+      while (this.wake && !this.busy && !this._deaf() && this._level() < th) { this.onLevel(this._level() * 4); await new Promise((r) => setTimeout(r, 50)); }
+      if (!this.wake || this.busy || this._deaf()) return null;
     }
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), parts = [];
     rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
     const done = new Promise((r) => (rec.onstop = r));
     rec.start(200);
-    const t0 = Date.now(); let last = Date.now(), spoke = !waitForSpeech ? false : true;
-    let echo = false;
+    const t0 = Date.now(); let last = Date.now(), spoke = !waitForSpeech ? false : true, echo = false;
     while (Date.now() - t0 < 10000) {
-      if (waitForSpeech && this.speaking) { echo = true; break; }   // Jarvis begyndte at tale: kassér optagelsen
+      if (waitForSpeech && this._deaf()) { echo = true; break; }   // Jarvis begyndte at tale: kassér optagelsen
       const l = this._level(); this.onLevel(Math.min(1, l * 4));
       if (l > th) { last = Date.now(); spoke = true; }
       if (spoke && Date.now() - last > 800) break;
@@ -91,16 +94,16 @@ export class Voice {
   }
   async _localWake() {
     while (this.wake) {
-      if (this.busy) { await new Promise((r) => setTimeout(r, 300)); continue; }
+      if (this.busy || this._deaf()) { await new Promise((r) => setTimeout(r, 150)); continue; }
       let blob = null;
       try { blob = await this._utterance({ waitForSpeech: true }); } catch { await new Promise((r) => setTimeout(r, 1000)); }
       if (!blob || !this.wake) continue;
-      if (this._quiet()) continue;
       const r = await this.stt(blob).catch(() => null), t = (r?.text || "").trim();
-      if (!t || this._quiet() || this.isEcho(t)) continue;              // Jarvis' egen stemme -> ignorér
+      if (!t || this._isEcho(t)) continue;
       const m = t.match(/^(.*?\b)?(jarvis|javis|jarvi|djarvis)\b[,.!\s]*(.*)$/i);
-      const following = Date.now() < this.followUntil;          // samtalen fortsætter uden wake word (Q5)
-      if (m || (following && t)) {
+      // samtalen fortsætter uden wake word (Q5) – men kun hvis stemme-ID ikke siger "ikke Mads"
+      const following = Date.now() < this.followUntil && r?.owner !== false;
+      if (m || following) {
         const cmd = m ? m[3] : t;
         if (cmd) this.onText(cmd, r.ticket); else { this.onState("listening"); this.speak("Ja, hr.?"); }
         this.followUntil = Date.now() + 20000;
@@ -123,10 +126,11 @@ export class Voice {
   }
   _listenWake() {
     if (!this.wake) return;
+    if (this._deaf()) { clearTimeout(this.wakeRetry); this.wakeRetry = setTimeout(() => this._listenWake(), 250); return; }
     const r = this._rec(true); this.wr = r;
     r.onresult = (e) => {
       const t = e.results[e.results.length - 1][0].transcript.trim();
-      if (this._quiet() || this.isEcho(t)) return;                     // Jarvis' egen stemme -> ignorér
+      if (this._deaf() || this._isEcho(t)) return;
       const m = t.match(/^(.*?\b)?(jarvis|javis|jarvi)\b[,.\s]*(.*)$/i);
       const following = Date.now() < this.followUntil; // samtalen fortsætter uden wake word (Q5)
       if (m || following) {
@@ -135,24 +139,24 @@ export class Voice {
         this.followUntil = Date.now() + 20000;
       }
     };
-    r.onend = () => { const again = () => (this._quiet() ? setTimeout(again, 300) : this._listenWake()); setTimeout(again, 300); };
+    r.onend = () => { if (this.wr === r) { clearTimeout(this.wakeRetry); this.wakeRetry = setTimeout(() => this._listenWake(), 300); } };
     try { r.start(); } catch {}
   }
   // Foretræk lokal Piper-stemme (via kernen). Mundbevægelse styres af lydens faktiske styrke.
   async speak(text) {
-    this._startSpeaking(text);
+    this._startTalk(text);   // døv fra nu af – også mens stemmen hentes
     if (this.tts) {
       try {
         const buf = await this.tts(text);
-        if (buf) return this._play(buf);
+        if (buf) return await this._play(buf);
       } catch { /* fald tilbage til browserens stemme */ }
     }
-    this._speakBrowser(text);
+    if (!this._speakBrowser(text)) this._endTalk();
   }
   async _play(buf) {
     this.ac = this.ac || new AudioContext();
     if (this.ac.state === "suspended") await this.ac.resume();
-    this.src?.stop();
+    try { this.src?.stop(); } catch {} this.src = null;   // det gamle klips onended må ikke "vække" mikrofonen
     const audio = await this.ac.decodeAudioData(buf);
     // 1) Analysér HELE lydklippet på forhånd -> tidslinje af mundstillinger (visemer) hver 10. ms.
     //    Princippet fra wLipSync/HeadAudio: formanter (F1 = kæbeåbning, F2 = bred/rund) og
@@ -183,13 +187,17 @@ export class Voice {
       if (v) { this.onViseme ? this.onViseme(v) : this.onMouth(v.open, v.wide - v.round); }
       requestAnimationFrame(loop);
     };
-    src.onended = () => { playing = false; this.busy = false; this._stopSpeaking(); this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    src.onended = () => {
+      playing = false;
+      if (this.src !== src) return;   // afbrudt af et nyt svar: det nye styrer tilstanden
+      this.busy = false; this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this._endTalk();
+    };
     src.start(t0); loop();
   }
   _speakBrowser(text) {
-    if (!("speechSynthesis" in window)) { this._stopSpeaking(); return; }
+    if (!("speechSynthesis" in window)) return false;
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, ""));
+    const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, "")); this.utt = u;
     const voices = speechSynthesis.getVoices();
     u.voice = voices.find((v) => /da/i.test(v.lang) && /male|mand|jeppe|christel/i.test(v.name)) || voices.find((v) => /da/i.test(v.lang)) || null;
     u.lang = "da-DK"; u.rate = 1.02; u.pitch = 0.85;
@@ -205,9 +213,13 @@ export class Voice {
         const w = words[k++]; say(w); timer = setTimeout(step, (w.length * 70 + 90) / u.rate); };
       timer = setTimeout(step, 250);
     };
-    u.onerror = () => this._stopSpeaking();
-    u.onend = () => { clearTimeout(timer); this.busy = false; this._stopSpeaking(); this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this.followUntil = Date.now() + 20000; };
+    u.onend = u.onerror = () => {
+      clearTimeout(timer);
+      if (this.utt !== u) return;     // afbrudt af et nyt svar
+      this.busy = false; this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this._endTalk();
+    };
     speechSynthesis.speak(u);
+    return true;
   }
 }
 
