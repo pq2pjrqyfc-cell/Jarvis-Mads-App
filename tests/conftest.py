@@ -1,4 +1,13 @@
+import os
+import socket
+
 import pytest
+
+# Testene må aldrig ramme den rigtige stemmeserver på PC'en (port 47801): brug altid en ledig port.
+if not os.environ.get("JARVIS_TEST_KEEP_VOICE_PORT"):
+    with socket.socket() as _s:
+        _s.bind(("127.0.0.1", 0))
+        os.environ["JARVIS_VOICE_PORT"] = str(_s.getsockname()[1])
 
 from jarvis.config import Budget, Config, ModelSpec
 from jarvis.core.factory import build
