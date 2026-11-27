@@ -45,11 +45,12 @@ class FileTools:
         if not p.is_absolute():
             p = self.roots[0] / p
         p = p.resolve()
-        if not any(p == r or r in p.parents for r in self.roots):
+        root = next((r for r in self.roots if p == r or r in p.parents), None)
+        if root is None:
             raise PermissionError(f"Jarvis må kun arbejde i: {', '.join(str(r) for r in self.roots)}")
         if any(p == x or x in p.parents for x in self.protected):
             raise PermissionError("Den mappe er beskyttet (Jarvis' egne data).")
-        low = [s.lower() for s in p.parts]
+        low = [s.lower() for s in p.relative_to(root).parts]  # kun delen inde i den tilladte mappe
         if any(b in low for b in BLOCKED_PARTS) or p.name.lower() in BLOCKED_NAMES:
             raise PermissionError("Den sti er spærret af sikkerhedshensyn.")
         return p

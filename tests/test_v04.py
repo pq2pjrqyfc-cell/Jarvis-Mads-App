@@ -74,6 +74,16 @@ def test_files_sandbox(tmp_path):
     assert (root / "noter.txt").read_text(encoding="utf-8") == "ny"
     with pytest.raises(PermissionError):
         ft.write("virus.exe", "x")
+    (root / "AppData").mkdir()
+    with pytest.raises(PermissionError):
+        ft.read("AppData/x.txt")
+
+
+def test_files_root_inside_appdata_still_works(tmp_path):
+    root = tmp_path / "AppData" / "Local" / "Temp" / "docs"  # som pytests tmp-mappe på Windows
+    root.mkdir(parents=True)
+    (root / "a.txt").write_text("ok", encoding="utf-8")
+    assert FileTools([root]).read("a.txt")["text"] == "ok"
 
 
 # ---------- computer ----------
