@@ -14,7 +14,7 @@ from ..models.providers import default_providers
 from ..models.router import ModelRouter, UsageLedger
 from ..security.audit import AuditLog
 from ..security.policy import PinVerifier, Policy
-from ..tools import builtin, home_assistant
+from ..tools import builtin, home_assistant, hue as hue_mod
 from ..tools.registry import ToolRegistry
 from ..bridge.messages import MessageBridge
 from .assistant import Assistant
@@ -28,6 +28,7 @@ class Jarvis:
     token: str
     security_file: Path
     bridge: MessageBridge | None = None
+    hue: hue_mod.HueBridge | None = None
 
     def save_security(self) -> None:
         a = self.assistant
@@ -59,7 +60,9 @@ def build(cfg: Config, providers=None) -> Jarvis:
     tools = ToolRegistry()
     builtin.register_builtin(tools, memory)
     home_assistant.register(tools)
+    hue = hue_mod.HueBridge(dd)
+    hue_mod.register(tools, hue)
     bus = EventBus()
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
     bridge = MessageBridge(dd, assistant)
-    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge)
+    return Jarvis(cfg, assistant, bus, token_file.read_text(encoding="utf-8").strip(), sec_file, bridge, hue)

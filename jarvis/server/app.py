@@ -66,6 +66,10 @@ class BridgeSettingsIn(BaseModel):
     pin: str | None = None
 
 
+class HuePairIn(BaseModel):
+    ip: str | None = None
+
+
 class GrantIn(BaseModel):
     category: str
     enabled: bool
@@ -193,6 +197,41 @@ def create_app(j: Jarvis) -> FastAPI:
             raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(500, f"Piper fejlede: {type(e).__name__}")
+
+    # ---------- Philips Hue ----------
+    @app.get("/api/hue", dependencies=[Depends(auth)])
+    async def hue_info():
+        info = {"paired": j.hue.paired, "ip": j.hue.ip}
+        if j.hue.paired:
+            try:
+                info["overview"] = await j.hue.overview()
+            except Exception as e:
+                info["error"] = str(e)[:200]
+        return info
+
+    @app.post("/api/hue/discover", dependencies=[Depends(auth)])
+    async def hue_discover():
+        return {"bridges": await j.hue.discover()}
+
+    @app.post("/api/hue/pair", dependencies=[Depends(auth)])
+    async def hue_pair(body: HuePairIn):
+        if body.ip:
+            import ipaddress as _ip
+            try:
+                if not _ip.ip_address(body.ip).is_private:
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(400, "Angiv broens lokale IP-adresse, fx 192.168.1.20")
+        res = await j.hue.pair(body.ip)
+        if res.get("ok"):
+            a.audit.record("integration_connected", integration="hue", ip=res.get("ip"))
+        return res
+
+    @app.post("/api/hue/forget", dependencies=[Depends(auth)])
+    def hue_forget():
+        j.hue.forget()
+        a.audit.record("integration_disconnected", integration="hue")
+        return {"paired": False}
 
     # ---------- iPhone-bro (Shortcuts) ----------
     @app.post("/api/bridge/ask", dependencies=[Depends(auth)])

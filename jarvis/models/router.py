@@ -126,7 +126,8 @@ class ModelRouter:
             try:
                 c = await prov.complete("Svar kun med ordet OK.", [{"role": "user", "content": "test"}], m.model, 64)
                 self.ledger.add(m.id, "check", m.cost(c.tokens_in, c.tokens_out), c.tokens_in, c.tokens_out)
-                out.append({"model": m.id, "ok": True, "detail": c.text.strip()[:40]})
+                txt = (c.text or "").strip()
+                out.append({"model": m.id, "ok": bool(txt), "detail": txt[:40] or "tomt svar"})
             except Exception as e:
                 out.append({"model": m.id, "ok": False, "detail": str(e)[:120]})
         return out
@@ -138,6 +139,10 @@ class ModelRouter:
             try:
                 comp = await self.providers[spec.provider].complete(system, messages, spec.model, max_tokens)
                 comp.model_id = spec.id
+                if not (comp.text or "").strip():
+                    self.ledger.add(spec.id, task.kind, spec.cost(comp.tokens_in, comp.tokens_out),
+                                    comp.tokens_in, comp.tokens_out)
+                    raise ProviderError(f"{spec.id} gav et tomt svar")
                 cost = spec.cost(comp.tokens_in, comp.tokens_out)
                 self.ledger.add(spec.id, task.kind, cost, comp.tokens_in, comp.tokens_out)
                 if errors:

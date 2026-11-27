@@ -119,6 +119,11 @@ class _Resolving:
             return await self._complete(system, messages, newer, max_tokens)
 
 
+def _reasoning_model(model: str) -> bool:
+    m = model.lower()
+    return m.startswith(("gpt-5", "o1", "o3", "o4")) and "chat" not in m
+
+
 class OpenAIProvider(_Resolving):
     name = "openai"
     url = "https://api.openai.com/v1/chat/completions"
@@ -128,10 +133,15 @@ class OpenAIProvider(_Resolving):
         return bool(Config.secret(self.env))
 
     async def _complete(self, system, messages, model, max_tokens=800) -> Completion:
+        body = {"model": model, "max_completion_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system}, *messages]}
+        if _reasoning_model(model):
+            # Tænkende modeller bruger skjulte "reasoning"-tokens af samme loft. Uden ekstra plads
+            # bliver svaret tomt (set på Mads' PC: openai/mini svarede ingenting i testen).
+            body["reasoning_effort"] = "low"
+            body["max_completion_tokens"] = max_tokens + 2048
         async with httpx.AsyncClient(timeout=120) as c:
-            r = await c.post(self.url, headers={"Authorization": f"Bearer {Config.secret(self.env)}"}, json={
-                "model": model, "max_completion_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system}, *messages]})
+            r = await c.post(self.url, headers={"Authorization": f"Bearer {Config.secret(self.env)}"}, json=body)
         if r.status_code != 200:
             raise _err(self.name, r)
         d = r.json()

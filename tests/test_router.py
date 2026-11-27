@@ -50,3 +50,20 @@ def test_unavailable_provider_skipped(tmp_path, providers):
     providers["cheap"]._avail = False
     r = router(tmp_path, providers)
     assert r.candidates(classify("Hvad synes du om vejret?"))[0].id == "mid/b"
+
+
+async def test_empty_reply_falls_back(tmp_path, providers):
+    from jarvis.models.router import ModelRouter, UsageLedger, classify
+    from tests.conftest import make_cfg
+    cfg = make_cfg(tmp_path)
+    providers["local"].script = ["   "]
+    providers["cheap"].script = ["Hej"]
+    r = ModelRouter(cfg.models, providers, cfg.budget, UsageLedger(tmp_path / "u.jsonl"))
+    c = await r.complete("s", [{"role": "user", "content": "hej"}], classify("hej"))
+    assert c.text == "Hej" and c.model_id != "local/x"
+
+
+def test_openai_reasoning_models_get_headroom():
+    from jarvis.models.providers import _reasoning_model
+    assert _reasoning_model("gpt-5-mini") and _reasoning_model("o4-mini")
+    assert not _reasoning_model("gpt-4o-mini") and not _reasoning_model("gpt-5-chat-latest")

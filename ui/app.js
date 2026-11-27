@@ -116,6 +116,7 @@ async function loadSystem() {
     $("bridge").textContent = `Udbakke: ${ob.count} besked(er) venter på at blive sendt fra iPhonen. ` +
       `Auto-svar til: ${br.auto_reply.join(", ") || "ingen"}. Stående tilladelse til at sende: ${br.send_message_granted ? "ja" : "nej"}.`;
   } catch {}
+  loadHue();
   $("audit").innerHTML = "";
   for (const e of a.entries.reverse()) { const li = document.createElement("li"); li.textContent = `${new Date(e.ts * 1000).toLocaleTimeString("da-DK")} ${e.event} ${JSON.stringify(e.data)}`; $("audit").append(li); }
 }
@@ -136,6 +137,45 @@ $("autoreply").onclick = async () => {
     await api("/api/security/grant", { method: "POST", body: JSON.stringify({ category: "send_message", enabled: names.length > 0, pin }) });
     toast(names.length ? "Auto-svar slået til for: " + names.join(", ") : "Auto-svar slået fra."); loadSystem();
   } catch (e) { toast("Fejl: " + e.message, "warning"); }
+};
+// ---- Philips Hue ----
+let huePaired = false;
+async function loadHue() {
+  try {
+    const h = await api("/api/hue"); huePaired = h.paired;
+    $("huepair").textContent = h.paired ? "Afbryd Hue" : "Forbind Hue";
+    if (!h.paired) { $("hue").textContent = "Ikke forbundet. Klik 'Forbind Hue' for at styre dine lamper med Jarvis."; return; }
+    if (h.error) { $("hue").textContent = `Forbundet til broen på ${h.ip}, men den svarer ikke lige nu: ${h.error}`; return; }
+    const o = h.overview;
+    $("hue").textContent = `Forbundet (${h.ip}). Rum: ${o.rooms.map((r) => r.name + (r.on ? " (tændt)" : "")).join(", ") || "ingen"}. ` +
+      `${o.lights.length} lamper, ${o.scenes.length} scener. Sig fx "tænd lyset i stuen" eller "dæmp stuen til 30 %".`;
+  } catch { $("hue").textContent = ""; }
+}
+$("huepair").onclick = async () => {
+  if (huePaired) {
+    if (!confirm("Afbryde forbindelsen til Hue? Du kan altid forbinde igen.")) return;
+    await api("/api/hue/forget", { method: "POST" }); toast("Hue er afbrudt."); return loadHue();
+  }
+  const btn = $("huepair"); btn.disabled = true;
+  try {
+    $("hue").textContent = "Leder efter din Hue Bridge…";
+    const { bridges } = await api("/api/hue/discover", { method: "POST" });
+    let ip = bridges[0] || null;
+    if (!ip) {
+      ip = prompt("Jeg kunne ikke finde broen automatisk. Skriv broens IP-adresse (står i Hue-appen under Indstillinger → Mine Hue Bridges → i).");
+      if (!ip) { $("hue").textContent = "Ingen bro fundet."; return; }
+    }
+    $("hue").textContent = `Fandt broen (${ip}). Tryk nu på den runde knap oven på broen. Jeg venter op til 40 sekunder…`;
+    toast("Tryk på den runde knap på din Hue Bridge nu.");
+    for (let i = 0; i < 20; i++) {
+      const r = await api("/api/hue/pair", { method: "POST", body: JSON.stringify({ ip }) });
+      if (r.ok) { toast("Hue er forbundet! Prøv: \"tænd lyset i stuen\"."); return loadHue(); }
+      if (r.reason !== "button") { $("hue").textContent = r.message; return; }
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+    $("hue").textContent = "Knappen blev ikke trykket i tide. Klik 'Forbind Hue' og prøv igen.";
+  } catch (e) { $("hue").textContent = "Fejl: " + e.message; }
+  finally { btn.disabled = false; }
 };
 function toast(text, level = "info") {
   const t = $("toast"); t.textContent = text; t.className = "toast " + level; t.hidden = false;
