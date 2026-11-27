@@ -88,3 +88,15 @@ async def test_model_rename_autodiscovery(monkeypatch):
     assert (await f.complete("s", [{"role": "user", "content": "x"}], "old-flash")).text == "ok"
     await f.complete("s", [{"role": "user", "content": "x"}], "old-flash")
     assert f.seen == ["old-flash", "gemini-9-flash", "gemini-9-flash"]
+
+
+def test_choose_port_skips_blocked_and_remembers(tmp_path):
+    import socket
+    from jarvis.__main__ import choose_port
+    blocker = socket.socket(); blocker.bind(("127.0.0.1", 0)); blocker.listen()
+    busy = blocker.getsockname()[1]
+    memo = tmp_path / "port"
+    p = choose_port("127.0.0.1", busy, memo)
+    assert p and p != busy and memo.read_text(encoding="utf-8") == str(p)
+    assert choose_port("127.0.0.1", None, memo) == p
+    blocker.close()
