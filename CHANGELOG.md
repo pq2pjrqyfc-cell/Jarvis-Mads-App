@@ -6,6 +6,7 @@
 - Ny risikokategori "lights" (grøn): lys kan altid ændres tilbage, så det kræver ikke godkendelse hver gang.
 - OpenAI gpt-5/o-modeller: ekstra plads til reasoning-tokens (tomt svar i testen på Mads' PC).
 - Routeren behandler et tomt modelsvar som en fejl og går videre til næste model.
+
 ## v0.2.1 – 2026-11-27
 - Lokal dansk stemme via Piper (`da_DK-talesyntese-medium`), med mundbevægelse styret af lydens styrke. Browserens stemme bruges kun som reserve.
 - Lokal AI som standard til hverdagschat: Gemma 3 12B via Ollama (gratis, passer til RTX 4070). Cloud-modeller bruges kun til tunge opgaver.
