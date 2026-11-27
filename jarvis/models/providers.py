@@ -238,6 +238,19 @@ class OpenAIProvider(_Resolving):
         return Completion(d["choices"][0]["message"]["content"], u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
 
 
+CACHE_SPLIT = "\nRelevant hukommelse om brugeren:"
+
+
+def anthropic_system(system: str):
+    """Del systemprompten i en fast del (personlighed + værktøjer, caches hos Anthropic -> ca. 90 % billigere
+    ved gentagne kald) og en skiftende del (hukommelse, tid). Idé fra OwnPilot (prompt caching)."""
+    i = system.find(CACHE_SPLIT)
+    if i < 3000:      # for kort til at kunne caches (min. ca. 1024 tokens)
+        return system
+    return [{"type": "text", "text": system[:i], "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": system[i:]}]
+
+
 class AnthropicProvider(_Resolving):
     name = "anthropic"
 
@@ -248,13 +261,16 @@ class AnthropicProvider(_Resolving):
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post("https://api.anthropic.com/v1/messages", headers={
                 "x-api-key": Config.secret("ANTHROPIC_API_KEY") or "", "anthropic-version": "2023-06-01"},
-                json={"model": model, "max_tokens": max_tokens, "system": system, "messages": fmt_anthropic(messages)})
+                json={"model": model, "max_tokens": max_tokens, "system": anthropic_system(system),
+                      "messages": fmt_anthropic(messages)})
         if r.status_code != 200:
             raise _err("anthropic", r)
         d = r.json()
         text = "".join(b.get("text", "") for b in d["content"] if b.get("type") == "text")
         u = d.get("usage", {})
-        return Completion(text, u.get("input_tokens", 0), u.get("output_tokens", 0))
+        # cache: skrivning koster 1,25x, læsning 0,1x af normal input-pris -> regn om til "normale" tokens
+        tin = u.get("input_tokens", 0) + 1.25 * u.get("cache_creation_input_tokens", 0) + 0.1 * u.get("cache_read_input_tokens", 0)
+        return Completion(text, int(tin), u.get("output_tokens", 0))
 
 
 class GeminiProvider(_Resolving):

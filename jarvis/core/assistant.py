@@ -32,7 +32,8 @@ MAX_TOOL_STEPS = 6
 MAX_INPUT_CHARS = 2_000_000   # praktisk talt ubegrænset (Mads' ønske); lange tekster går til modeller med stor kontekst
 APPROVAL_TTL_S = 15 * 60
 # værktøjer der henter tekst udefra: derefter må Jarvis ikke selv ændre sin kode i samme tur (prompt injection)
-UNTRUSTED_CATEGORIES = frozenset({"web_read", "research", "email_read", "read_file", "calendar_read"})
+UNTRUSTED_CATEGORIES = frozenset({"web_read", "research", "email_read", "read_file", "calendar_read", "mcp_read",
+                                  "mcp_action"})
 
 
 _FAKE_ID = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{4}\b")

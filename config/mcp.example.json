@@ -1,0 +1,17 @@
+{
+  "_hjælp": "Kopiér til config/mcp.json og genstart Jarvis. risk: green = frit (kun læsning), yellow = Mads godkender. Kræver Node.js (npx).",
+  "servers": {
+    "dokumenter": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Mads/Documents"],
+      "risk": "yellow",
+      "disabled": true
+    },
+    "tid": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-time"],
+      "risk": "green",
+      "disabled": true
+    }
+  }
+}

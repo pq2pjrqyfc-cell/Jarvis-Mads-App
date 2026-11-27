@@ -121,3 +121,9 @@ select { background:#020b12; border:1px solid var(--line); color:var(--text); bo
 .diffbody .dhunk { color:var(--cyan); opacity:.8; margin-top:6px; }
 .diffbody .dfile { color:var(--amber); font-weight:600; }
 .diffbody .dctx { color:var(--dim); }
+
+/* v0.9: forslag som knapper */
+.choices { display:flex; flex-wrap:wrap; gap:6px; align-self:flex-start; margin:-2px 0 6px; }
+.chip { background:rgba(0,40,60,.35); border:1px solid var(--cyan); color:var(--cyan); border-radius:16px; padding:6px 12px;
+  font:500 13px var(--hud); letter-spacing:.04em; cursor:pointer; }
+.chip:hover { background:rgba(34,211,255,.15); }

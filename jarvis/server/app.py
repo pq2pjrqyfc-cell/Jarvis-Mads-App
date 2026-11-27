@@ -360,6 +360,7 @@ def create_app(j: Jarvis) -> FastAPI:
     from ..voice.tts import PiperTTS
     tts = PiperTTS()
     vc = VoiceClient(j.token)
+    a.voice_client = vc   # bruges af selvdiagnosen
     j.voice = vc
 
     @app.get("/api/tts/info", dependencies=[Depends(auth)])

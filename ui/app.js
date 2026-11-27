@@ -200,14 +200,31 @@ $("sdauto")?.addEventListener("change", async (e) => {
 });
 $("wake").onchange = (e) => voice.setWake(e.target.checked);
 
+// v0.9: Jarvis kan give forslag som knapper: <valg>a | b | c</valg>
+function splitChoices(t) {
+  const m = String(t || "").match(/<valg>([\s\S]*?)<\/valg>/i);
+  if (!m) return { text: t, choices: [] };
+  return { text: t.replace(m[0], "").trim(), choices: m[1].split("|").map((x) => x.trim()).filter(Boolean).slice(0, 5) };
+}
+function addChoices(choices) {
+  const d = document.createElement("div"); d.className = "choices";
+  for (const c of choices) {
+    const b = document.createElement("button"); b.className = "chip"; b.textContent = c;
+    b.onclick = () => { d.remove(); send(c); };
+    d.appendChild(b);
+  }
+  $("log").append(d); $("log").scrollTop = 1e9;
+}
 async function send(text, images, voice_ticket) {
   if (!text.trim() && !images) return;
   addMsg("user", (images ? "📷 " : "") + (text || "Hvad ser du på billedet?"));
   try {
     const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, device: deviceName(), images, voice_ticket }) });
-    addMsg("jarvis", r.text, r.model + (r.tools_used?.length ? " · " + r.tools_used.join(", ") : ""));
+    const { text: shown, choices } = splitChoices(r.text);
+    addMsg("jarvis", shown, r.model + (r.tools_used?.length ? " · " + r.tools_used.join(", ") : ""));
+    if (choices.length) addChoices(choices);
     if (r.approval) askApproval(r.approval);
-    if ($("speak").checked) voice.speak(r.text);
+    if ($("speak").checked) voice.speak(shown);
   } catch (e) { if (e.message !== "401") addMsg("jarvis", "Forbindelsen til kernen fejlede: " + e.message); }
 }
 // ---- billeder: kamera/foto (iPhone åbner selv kamera eller fotoalbum) ----

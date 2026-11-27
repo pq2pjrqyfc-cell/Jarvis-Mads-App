@@ -98,6 +98,13 @@ def build(cfg: Config, providers=None) -> Jarvis:
     assistant = Assistant(cfg, memory, router, tools, policy, AuditLog(dd / "audit.jsonl"), bus, pin)
     settings = Settings(dd)
     assistant.settings = settings
+    from ..tools import mcp as mcp_mod
+    mcp_mod.load(tools, Path(__file__).resolve().parents[2] / "config" / "mcp.json")
+    from ..tools import claude_code as cc_mod
+    cc = cc_mod.ClaudeCode(Path(__file__).resolve().parents[2], dd)
+    cc_mod.register(tools, cc)
+    from ..tools import doctor as doctor_mod
+    doctor_mod.register(tools, assistant, dd, Path(__file__).resolve().parents[2])
     # Mads bad selv om $0.60/dag (27-11-2026 23:17); engangs-opdatering af den gemte værdi
     if "budget_0.60" not in (settings.get("migrated") or []):
         if float(settings.get("daily_budget_usd")) < 0.6:
@@ -113,6 +120,7 @@ def build(cfg: Config, providers=None) -> Jarvis:
         policy.standing_grants.discard("self_modify_safe")
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
+    cc.notify = lambda text: notifier.notify(text, priority="important")
     sd.on_auto_apply = lambda meta, res: notifier.notify(
         f"Jarvis har selv ændret sin kode: {meta.get('summary', '')} ({', '.join(meta.get('files', []))}). "
         "Kan rulles tilbage under System → Selvudvikling.", priority="important")

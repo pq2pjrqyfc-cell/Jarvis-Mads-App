@@ -42,7 +42,9 @@ DEFAULT_CATEGORY_RISK: dict[str, Risk] = {
     "booking": Risk.YELLOW, "write_file": Risk.YELLOW, "smart_home_control": Risk.YELLOW,
     "computer_control": Risk.YELLOW, "browser_action": Risk.YELLOW, "memory_forget": Risk.YELLOW,
     "camera_access": Risk.YELLOW,
-    "self_modify_safe": Risk.YELLOW,   # selvudvikling i almindelige filer; frigives af indstillingen selfdev_auto
+    "self_modify_safe": Risk.YELLOW,
+    "claude_code": Risk.YELLOW,
+    "mcp_read": Risk.GREEN, "mcp_action": Risk.YELLOW,   # værktøjer fra MCP-servere (config/mcp.json)        # opgaver til Claude Code (godkendes hver gang, eller stående tilladelse)   # selvudvikling i almindelige filer; frigives af indstillingen selfdev_auto
 }
 
 
