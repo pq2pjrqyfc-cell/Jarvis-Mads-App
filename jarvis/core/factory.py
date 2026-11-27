@@ -99,8 +99,17 @@ def build(cfg: Config, providers=None) -> Jarvis:
     settings = Settings(dd)
     assistant.settings = settings
     router.budget.daily_usd = float(settings.get("daily_budget_usd"))  # samlet dagsloft (Q11)
+    # Mads (27-11-2026): Jarvis må selv lægge ændringer i almindelige filer ind uden at spørge
+    sd.auto_enabled = lambda: bool(settings.get("selfdev_auto"))
+    if settings.get("selfdev_auto"):
+        policy.grant("self_modify_safe")
+    else:
+        policy.standing_grants.discard("self_modify_safe")
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
+    sd.on_auto_apply = lambda meta, res: notifier.notify(
+        f"Jarvis har selv ændret sin kode: {meta.get('summary', '')} ({', '.join(meta.get('files', []))}). "
+        "Kan rulles tilbage under System → Selvudvikling.", priority="important")
     try:  # push kræver 'cryptography'; Jarvis skal kunne starte uden
         from .push import PushManager
         notifier.push = PushManager(dd)

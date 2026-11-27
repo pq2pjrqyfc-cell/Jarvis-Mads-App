@@ -31,6 +31,8 @@ _TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
 MAX_TOOL_STEPS = 6
 MAX_INPUT_CHARS = 2_000_000   # praktisk talt ubegrænset (Mads' ønske); lange tekster går til modeller med stor kontekst
 APPROVAL_TTL_S = 15 * 60
+# værktøjer der henter tekst udefra: derefter må Jarvis ikke selv ændre sin kode i samme tur (prompt injection)
+UNTRUSTED_CATEGORIES = frozenset({"web_read", "research", "email_read", "read_file", "calendar_read"})
 
 
 _FAKE_ID = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{4}\b")
@@ -133,6 +135,7 @@ class Assistant:
     async def handle(self, text: str, device: str = "web", model_override: str | None = None,
                      images: list[dict] | None = None, guest: bool = False) -> Reply:
         self.guest = guest
+        self.tools.tainted = False   # sættes, når indhold udefra (web/mail/filer) er læst i denne tur
         text = (text or "").strip()
         if images and not text:
             text = "Hvad ser du på billedet?"
@@ -272,6 +275,8 @@ class Assistant:
         try:
             out = await tool.handler(args)
             self.audit.record("tool_ok", tool=name)
+            if tool.category in UNTRUSTED_CATEGORIES or name.startswith(("imessage", "bridge", "web_", "files_read")):
+                self.tools.tainted = True
             return out
         except Exception as e:
             self.audit.record("tool_error", tool=name, error=str(e)[:200])

@@ -21,7 +21,7 @@ LEVELS = ("stille", "normal", "detaljeret")
 PRIORITY = {"important": 0, "normal": 1, "detail": 2}
 DEFAULT_SETTINGS: dict[str, Any] = {"status_level": "normal", "briefing_time": "08:00", "briefing": True,
                                    "daily_budget_usd": 0.5, "voice_id_strict": False, "voice_id_threshold": 0.75,
-                                   "wake_word": True}
+                                   "wake_word": True, "selfdev_auto": True}
 
 
 class Settings:

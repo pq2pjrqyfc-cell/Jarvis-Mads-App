@@ -111,7 +111,13 @@ $("vidstrict").onchange = async (e) => {
   try { await api("/api/settings", { method: "POST", body: JSON.stringify({ voice_id_strict: e.target.checked, pin }) }); }
   catch (err) { e.target.checked = !e.target.checked; toast("Fejl: " + err.message, "warning"); }
 };
-api("/api/settings").then((s) => { $("vidstrict").checked = !!s.voice_id_strict; }).catch(() => {});
+api("/api/settings").then((s) => { $("vidstrict").checked = !!s.voice_id_strict; if ($("sdauto")) $("sdauto").checked = s.selfdev_auto !== false; }).catch(() => {});
+$("sdauto")?.addEventListener("change", async (e) => {
+  const pin = e.target.checked ? prompt("Din PIN for at lade Jarvis ændre sig selv uden at spørge") : null;
+  try { await api("/api/settings", { method: "POST", body: JSON.stringify({ selfdev_auto: e.target.checked, pin }) });
+    toast(e.target.checked ? "Jarvis må nu selv lægge ændringer ind." : "Jarvis spørger dig igen før hver ændring."); }
+  catch (err) { e.target.checked = !e.target.checked; toast("Fejl: " + err.message, "warning"); }
+});
 $("wake").onchange = (e) => voice.setWake(e.target.checked);
 
 async function send(text, images, voice_ticket) {
@@ -461,7 +467,7 @@ async function loadSelfdev() {
       const li = document.createElement("li");
       const txt = document.createElement("span");
       txt.textContent = `${it.summary} `;
-      const st = document.createElement("small"); st.textContent = `(${SD_STATUS[it.status] || it.status}) ${it.files.join(", ")}`;
+      const st = document.createElement("small"); st.textContent = `(${SD_STATUS[it.status] || it.status}${it.auto ? ", lagt ind af Jarvis selv" : ""}) ${it.files.join(", ")}`;
       if (it.sensitive?.length) { const w = document.createElement("b"); w.className = "warn"; w.textContent = " ⚠ ændrer følsomme filer – læs grundigt"; st.appendChild(w); }
       txt.appendChild(st);
       const btns = document.createElement("span"); btns.className = "btns";

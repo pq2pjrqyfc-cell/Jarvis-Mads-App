@@ -21,6 +21,7 @@ class Tool:
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self.tainted = False  # sand når indhold udefra er læst i den aktuelle tur (se assistant.run_tool)
 
     def register(self, tool: Tool) -> None:
         self._tools[tool.name] = tool

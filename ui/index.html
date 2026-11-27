@@ -105,7 +105,8 @@
     <div class="row small"><button id="enroll">Lær min stemme (6 sek.)</button>
       <label class="toggle"><input type="checkbox" id="vidstrict"> Kun min stemme må styre ting</label></div>
     <h3>Selvudvikling (Jarvis' egne kodeændringer)</h3>
-    <div class="small">Jarvis kan foreslå ændringer i sin egen kode. Han må rette i al sin kode og sine dokumenter (aldrig nøgler eller data). Testene køres først i en sandkasse, der tages backup, og intet ændres før du godkender med din PIN.</div>
+    <div class="small">Jarvis må rette i al sin kode og sine dokumenter (aldrig nøgler eller data). Testene køres altid først i en sandkasse, og der tages backup, så alt kan rulles tilbage.</div>
+    <div class="row small"><label class="toggle"><input type="checkbox" id="sdauto"> Jarvis må selv lægge ændringer ind uden at spørge (almindelige filer). Sikkerhedslaget og tests kræver stadig din PIN.</label></div>
     <ul id="selfdev" class="list small"></ul>
     <pre id="selfdev-diff" class="diff" hidden></pre>
     <h3>Audit-log</h3>

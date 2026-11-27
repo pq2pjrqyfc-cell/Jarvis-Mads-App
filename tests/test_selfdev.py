@@ -119,3 +119,51 @@ def test_code_search_finds_text(tmp_path):
     sd = SelfDev(tmp_path / "data", root)
     hits = sd.search("def hilsen")
     assert hits and hits[0].startswith("jarvis/hilsen.py:")
+
+
+def test_sandbox_lives_outside_onedrive_and_is_cleaned(tmp_path, monkeypatch):
+    # WinError 5 (27-11): sandkassen lå i data\ inde i OneDrive, som låser filer. Nu i LOCALAPPDATA og slettes bagefter.
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    root = _project(tmp_path)
+    sd = SelfDev(tmp_path / "data", root)
+    pid = sd.propose("x", [{"path": "jarvis/hilsen.py", "find": '"hej"', "replace": '"hej hr."'}])["id"]
+    assert asyncio.run(sd.apply(pid))["ok"]
+    base = tmp_path / "local" / "Jarvis" / "sandbox"
+    assert base.exists() and not any(base.iterdir())
+    assert not (tmp_path / "data" / "selfdev" / pid / "sandbox").exists()
+
+
+def test_auto_apply_only_for_normal_files_and_untainted(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    root = _project(tmp_path)
+    sd = SelfDev(tmp_path / "data", root)
+    reg = ToolRegistry()
+    selfdev_mod.register(reg, sd)
+    auto = reg.get("code_apply_auto")
+    assert auto.category == "self_modify_safe" and "self_modify_safe" not in HARD_RED
+    pid = sd.propose("Venligere", [{"path": "jarvis/hilsen.py", "find": '"hej"', "replace": '"hej hr."'}])["id"]
+    assert "error" in asyncio.run(auto.handler({"id": pid}))          # slået fra -> nej
+    sd.auto_enabled = lambda: True
+    reg.tainted = True
+    assert "error" in asyncio.run(auto.handler({"id": pid}))          # indhold udefra læst -> nej
+    reg.tainted = False
+    told = []
+    sd.on_auto_apply = lambda m, r: told.append(m["id"])
+    r = asyncio.run(auto.handler({"id": pid}))
+    assert r["ok"] and told == [pid] and sd.proposals()[0]["auto"]
+    assert "hej hr." in (root / "jarvis/hilsen.py").read_text()
+    pid2 = sd.propose("Svækk", [{"path": "jarvis/security/policy.py", "find": "X = 1", "replace": "X = 2"}])["id"]
+    assert "PIN" in asyncio.run(auto.handler({"id": pid2}))["error"]  # følsom fil -> kræver PIN
+
+
+def test_auto_setting_needs_pin_to_turn_on(jarvis):
+    from fastapi.testclient import TestClient
+    from jarvis.server.app import create_app
+    c, h = TestClient(create_app(jarvis)), {"Authorization": f"Bearer {jarvis.token}"}
+    assert "self_modify_safe" in jarvis.assistant.policy.standing_grants   # standard: til (Mads' ønske)
+    assert c.post("/api/settings", headers=h, json={"selfdev_auto": False}).status_code == 200
+    assert "self_modify_safe" not in jarvis.assistant.policy.standing_grants
+    jarvis.assistant.pin.set_pin("2468")
+    assert c.post("/api/settings", headers=h, json={"selfdev_auto": True}).status_code == 403
+    assert c.post("/api/settings", headers=h, json={"selfdev_auto": True, "pin": "2468"}).status_code == 200
+    assert "self_modify_safe" in jarvis.assistant.policy.standing_grants

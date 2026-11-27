@@ -24,7 +24,9 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -40,7 +42,34 @@ TEXT_EXT = {".py", ".js", ".css", ".html", ".md", ".json", ".txt", ".yaml", ".ym
             ".ps1", ".cfg", ".ini", ".sh"}
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "data", ".git", "venv", ".venv", "node_modules", "vendor"}
 COPY_IGNORE = shutil.ignore_patterns("data", ".git", "__pycache__", "*.pyc", ".pytest_cache", "*.egg-info",
-                                     "secrets.env", "venv", ".venv", "node_modules")
+                                     "secrets.env", "venv", ".venv", "node_modules", "*.glb", "avatar3d", "backup*",
+                                     "meshy", "*.zip", "*.log")
+AUTO_DAILY_LIMIT = 10        # højst så mange automatiske ændringer pr. døgn
+
+
+def _sandbox_base() -> Path:
+    """Sandkassen ligger UDEN FOR OneDrive (lokal temp-mappe): OneDrive låser filer under synkronisering,
+    hvilket gav 'WinError 5 Adgang nægtet' (27-11-2026)."""
+    base = os.environ.get("LOCALAPPDATA")
+    p = Path(base) / "Jarvis" / "sandbox" if base else Path(tempfile.gettempdir()) / "jarvis-sandbox"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _force_rmtree(p: Path) -> None:
+    """Slet en mappe, også skrivebeskyttede filer; prøv igen et par gange (Windows/antivirus kan holde filer kort)."""
+    def _onerr(func, path, *_):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+    for i in range(3):
+        if not p.exists():
+            return
+        shutil.rmtree(p, onerror=_onerr)
+        if p.exists():
+            time.sleep(0.5 * (i + 1))
 MAX_FILE = 200_000
 TEST_TIMEOUT = 300
 
@@ -79,6 +108,8 @@ def _sha(p: Path) -> str | None:
 
 class SelfDev:
     def __init__(self, data_dir: Path, root: Path = ROOT, python: str = sys.executable) -> None:
+        self.auto_enabled = None   # sættes af factory: lambda -> bool (indstillingen selfdev_auto)
+        self.on_auto_apply = None  # sættes af factory: besked til Mads, når Jarvis selv har ændret noget
         self.root, self.python = Path(root), python
         self.dir = Path(data_dir) / "selfdev"
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -141,7 +172,7 @@ class SelfDev:
         out = []
         for f in sorted(self.dir.glob("*/proposal.json"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]:
             m = json.loads(f.read_text(encoding="utf-8"))
-            out.append({k: m[k] for k in ("id", "summary", "status", "files", "created", "tests", "sensitive") if k in m})
+            out.append({k: m[k] for k in ("id", "summary", "status", "files", "created", "tests", "sensitive", "auto", "applied") if k in m})
         return out
 
     def propose(self, summary: str, changes: list[dict]) -> dict:
@@ -181,7 +212,9 @@ class SelfDev:
                 "warning": ("Følsomme filer ændres (sikkerhed/kerne/tests): læs ændringen grundigt før du godkender."
                             if sens else ""),
                 "diff_preview": "".join(diff)[:3000],
-                "next": "Bed om godkendelse med code_apply (kræver PIN). Testene køres i en sandkasse før noget ændres."}
+                "next": ("Følsomme filer: brug code_apply (Mads godkender med PIN)." if sens else
+                         "Almindelige filer: brug code_apply_auto og læg det selv ind, hvis du mener det er rigtigt "
+                         "(tests køres i sandkasse først). Ellers code_apply med PIN.")}
 
     def diff(self, pid: str) -> str:
         self._meta(pid)
@@ -189,16 +222,20 @@ class SelfDev:
 
     async def _run_tests(self, pid: str) -> dict:
         d = self.dir / pid
-        sb = d / "sandbox"
-        if sb.exists():
-            shutil.rmtree(sb)
+        sb = _sandbox_base() / f"{pid}-{uuid.uuid4().hex[:6]}"   # ny mappe hver gang: aldrig en låst gammel
+        try:
+            return await self._run_tests_in(d, sb)
+        finally:
+            _force_rmtree(sb)
+
+    async def _run_tests_in(self, d: Path, sb: Path) -> dict:
         shutil.copytree(self.root, sb, ignore=COPY_IGNORE)
         for f in (d / "files").rglob("*"):
             if f.is_file():
                 tgt = sb / f.relative_to(d / "files")
                 tgt.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, tgt)
-        env = {**os.environ, "JARVIS_DATA_DIR": str(d / "sandbox-data"), "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**os.environ, "JARVIS_DATA_DIR": str(sb.parent / (sb.name + "-data")), "PYTHONDONTWRITEBYTECODE": "1"}
         for k in list(env):  # sandkassen får ingen nøgler
             if k.endswith(("_API_KEY", "_TOKEN", "_PASSWORD")) or k in ("HA_URL", "CALENDAR_ICS_URL"):
                 env.pop(k)
@@ -239,7 +276,7 @@ class SelfDev:
                 shutil.copy2(src, backup / rel)
             src.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.dir / pid / "files" / rel, src)
-        shutil.rmtree(self.dir / pid / "sandbox", ignore_errors=True)
+        _force_rmtree(self.dir / pid / "sandbox")   # rester fra ældre versioner
         meta["status"], meta["applied"] = "applied", time.time()
         self._save(meta)
         needs_restart = any(r.endswith(".py") for r in meta["files"])
@@ -334,5 +371,40 @@ def register(reg: ToolRegistry, sd: SelfDev) -> None:
                       params={"summary": "str", "changes": "list"}))
     reg.register(Tool("code_apply", "Kør tests i sandkasse og anvend et godkendt kodeforslag (kræver PIN)",
                       "self_modify", apply, integration="selfdev", params={"id": "str"}))
+    async def apply_auto(a):
+        pid = a.get("id", "")
+        meta = sd._meta(pid)
+        if not (sd.auto_enabled and sd.auto_enabled()):
+            return {"error": "Automatisk selvudvikling er slået fra. Brug code_apply (kræver Mads' PIN)."}
+        sens = [f for f in meta["files"] if is_sensitive(f)]
+        if sens:
+            return {"error": "Forslaget ændrer følsomme filer (" + ", ".join(sens) + "). Brug code_apply, så "
+                             "Mads godkender med PIN."}
+        if getattr(reg, "tainted", False):
+            return {"error": "Der er læst indhold udefra (web/mail/filer) i denne samtale. Af sikkerhedshensyn skal "
+                             "denne ændring godkendes med code_apply (PIN)."}
+        today = time.strftime("%Y-%m-%d")
+        n = sum(1 for p in sd.proposals() if p.get("auto") and time.strftime("%Y-%m-%d",
+                time.localtime(p.get("applied") or 0)) == today)
+        if n >= AUTO_DAILY_LIMIT:
+            return {"error": f"Grænsen på {AUTO_DAILY_LIMIT} automatiske ændringer i dag er nået. Brug code_apply."}
+        res = await sd.apply(pid)
+        if res.get("ok"):
+            m = sd._meta(pid)
+            m["auto"] = True
+            sd._save(m)
+            res["message"] = ("Jeg har selv lagt ændringen ind (tests bestået, backup taget). Den kan rulles tilbage "
+                              f"under System → Selvudvikling. " + res["message"])
+            if sd.on_auto_apply:
+                try:
+                    sd.on_auto_apply(m, res)
+                except Exception:
+                    pass
+        return res
+
+    reg.register(Tool("code_apply_auto",
+                      "Anvend SELV et kodeforslag uden at spørge (kun almindelige filer; tests i sandkasse + backup). "
+                      "Følsomme filer kræver code_apply med PIN", "self_modify_safe", apply_auto, integration="selfdev",
+                      params={"id": "str"}))
     reg.register(Tool("code_rollback", "Rul en anvendt kodeændring tilbage", "system_change", rollback,
                       integration="selfdev", params={"id": "str"}))

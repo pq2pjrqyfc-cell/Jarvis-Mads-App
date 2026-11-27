@@ -100,6 +100,7 @@ class SettingsIn(BaseModel):
     daily_budget_usd: float | None = None
     voice_id_strict: bool | None = None
     wake_word: bool | None = None
+    selfdev_auto: bool | None = None
     pin: str | None = None
 
 
@@ -504,8 +505,13 @@ def create_app(j: Jarvis) -> FastAPI:
         if vals.get("voice_id_strict") is False and j.settings.get("voice_id_strict") \
                 and a.pin.digest is not None and not a.pin.verify(body.pin):
             raise HTTPException(403, "At slå stemme-tjek fra kræver din PIN")
+        if vals.get("selfdev_auto") is True and not j.settings.get("selfdev_auto") \
+                and a.pin.digest is not None and not a.pin.verify(body.pin):
+            raise HTTPException(403, "At lade Jarvis ændre sig selv uden at spørge kræver din PIN")
         try:
             data = j.settings.update(**vals)
+            if "selfdev_auto" in vals:
+                (a.policy.grant if vals["selfdev_auto"] else a.policy.standing_grants.discard)("self_modify_safe")
             a.router.budget.daily_usd = float(j.settings.get("daily_budget_usd"))
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e))
