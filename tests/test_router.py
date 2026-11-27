@@ -1,7 +1,6 @@
 import pytest
 
 from jarvis.models.router import ModelRouter, UsageLedger, classify
-from jarvis.config import Budget
 from jarvis.models.providers import ProviderError
 
 from .conftest import make_cfg

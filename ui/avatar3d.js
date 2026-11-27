@@ -6,7 +6,7 @@ import { GLTFLoader } from "./vendor/three/loaders/GLTFLoader.js";
 
 export const HEAD_URL = "/ui/assets/avatar3d/head_web.glb";
 // mål i modellens koordinater (hovedet vender mod +Z, ca. 1,9 høj, centreret i 0)
-const RIG = { mouthY: -0.285, mouthZ: 0.5, hingeY: 0.06, hingeZ: -0.02, chinY: -0.62, halfW: 0.2 };
+const RIG = { mouthY: -0.252, mouthZ: 0.5, hingeY: 0.06, hingeZ: -0.02, chinY: -0.62, halfW: 0.2 };
 
 export class Head3D {
   constructor(stage, dots) {
@@ -48,21 +48,27 @@ export class Head3D {
           float below = smoothstep(mY + 0.012, mY - 0.03, transformed.y);           // under læbelinjen = kæbe
           float neck = 1.0 - smoothstep(RIG2.x - 0.02, RIG2.x - 0.22, transformed.y); // halsen følger ikke med
           float w = below * front * side * neck;
-          float ang = uJaw * 0.2 * w;                                                 // kæben drejer om leddet
+          float ang = uJaw * 0.24 * w;                                                 // kæben (og hagen) drejer om leddet
           vec2 p = transformed.yz - RIG1.zw;
           transformed.yz = RIG1.zw + vec2(p.x * cos(ang) - p.y * sin(ang), p.x * sin(ang) + p.y * cos(ang));
-          // læber: bred (i/e) eller rund (o/u) omkring mundvigene, og let løft af overlæben
-          float near = (1.0 - smoothstep(0.03, 0.16, length(vec2(transformed.x, (transformed.y - mY) * 1.6)))) * front;
+          transformed.y -= 0.025 * uJaw * w;                                          // hagen falder lidt ned
+          // læber: bred (i/e) eller rund (o/u) omkring mundvigene
+          float near = (1.0 - smoothstep(0.03, 0.17, length(vec2(transformed.x, (oy - mY) * 1.5)))) * front;
           transformed.x *= 1.0 + near * (0.10 * uWide - 0.16 * uRound);
-          transformed.z += near * 0.025 * uRound;
-          float upper = (1.0 - smoothstep(0.0, 0.05, transformed.y - mY)) * step(mY, transformed.y) * near;
-          transformed.y += upper * 0.012 * uJaw * (1.0 - uPress);
-          // huden der strækkes mellem læberne (oprindeligt lige under læbelinjen) bliver til en mørk mundhule
-          vGap = smoothstep(mY - 0.05, mY - 0.03, oy) * (1.0 - smoothstep(mY - 0.002, mY + 0.008, oy)) * near * smoothstep(0.05, 0.35, uJaw) * 1.6;
+          transformed.z += near * 0.03 * uRound;
+          // overlæben og huden op mod næsetippen løftes med, så hele munden lever (ikke kun kæben)
+          float nx = 1.0 - smoothstep(0.06, 0.2, abs(transformed.x));
+          float upper = step(mY, oy) * (1.0 - smoothstep(0.0, 0.085, oy - mY)) * nx * front;
+          transformed.y += upper * (0.022 * uJaw * (1.0 - 0.7 * uPress) + 0.006 * uRound);
+          transformed.z += upper * 0.012 * uRound;
+          // tænderne i modellens tekstur (lige under læbelinjen) bliver altid dækket: læbefarve når munden
+          // er lukket, mørk mundhule når den er åben. Så ses der aldrig tænder.
+          vGap = smoothstep(mY - 0.056, mY - 0.044, oy) * (1.0 - smoothstep(mY - 0.006, mY - 0.001, oy)) * near;
         }`);
-      sh.fragmentShader = "varying float vGap;\n" + sh.fragmentShader.replace("#include <dithering_fragment>",
+      sh.fragmentShader = "uniform float uJaw; varying float vGap;\n" + sh.fragmentShader.replace("#include <dithering_fragment>",
         `#include <dithering_fragment>
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.08, 0.02, 0.025), clamp(vGap, 0.0, 0.85)); // mundhulen`);
+        float g = clamp(vGap * 1.3, 0.0, 1.0), o = smoothstep(0.02, 0.25, uJaw);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(0.36, 0.19, 0.17), vec3(0.035, 0.008, 0.012), o), g); // læbe / mundhule`);
     };
     mat.needsUpdate = true;
   }

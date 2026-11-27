@@ -19,7 +19,6 @@ from typing import Any
 from ..config import Config
 from ..events import AvatarState, EventBus
 from ..memory.store import MemoryStore
-from ..models.providers import ProviderError
 from ..models.router import ModelRouter, classify
 from ..personality import system_prompt
 from ..security.audit import AuditLog

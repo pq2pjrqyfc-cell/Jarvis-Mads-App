@@ -130,7 +130,9 @@ class OllamaProvider:
             r = await c.post(f"{self.base}/api/chat", json={
                 "model": model, "stream": False,
                 "messages": [{"role": "system", "content": system}, *fmt_ollama(messages)],
-                "options": {"num_predict": max_tokens}})
+                "options": {"num_predict": max_tokens, "num_ctx": int(os.environ.get("JARVIS_OLLAMA_CTX", "8192"))},
+                # bliv i grafikkortets hukommelse i 30 min. (standard er 5), så næste svar ikke venter på indlæsning
+                "keep_alive": os.environ.get("JARVIS_OLLAMA_KEEP_ALIVE", "30m")})
         if r.status_code != 200:
             raise _err("ollama", r)
         d = r.json()
@@ -171,7 +173,9 @@ class OllamaCloudProvider:
                 r = await c.post(f"{self.base}/api/chat", headers=self._headers(), json={
                     "model": m, "stream": False,
                     "messages": [{"role": "system", "content": system}, *fmt_ollama(messages)],
-                    "options": {"num_predict": max_tokens}})
+                    "options": {"num_predict": max_tokens, "num_ctx": int(os.environ.get("JARVIS_OLLAMA_CTX", "8192"))},
+                # bliv i grafikkortets hukommelse i 30 min. (standard er 5), så næste svar ikke venter på indlæsning
+                "keep_alive": os.environ.get("JARVIS_OLLAMA_KEEP_ALIVE", "30m")})
                 if r.status_code == 404:
                     new = await self._replacement(c, model)
                     if new and new != m:

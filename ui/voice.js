@@ -143,16 +143,34 @@ export class Voice {
     try { r.start(); } catch {}
   }
   // Foretræk lokal Piper-stemme (via kernen). Mundbevægelse styres af lydens faktiske styrke.
+  // Tal i bidder: første sætning (eller sætningsled) hentes og afspilles med det samme, mens resten
+  // laves i baggrunden. Så starter oplæsningen efter ca. ét sekund i stedet for når HELE svaret er lavet.
   async speak(text) {
+    const id = (this.speakId = (this.speakId || 0) + 1);
     this._startTalk(text);   // døv fra nu af – også mens stemmen hentes
-    if (this.tts) {
+    try { speechSynthesis?.cancel(); } catch {}
+    try { const s = this.src; this.src = null; s?.stop(); } catch {}
+    const parts = speechChunks(text);
+    let played = 0;
+    if (this.tts && parts.length) {
       try {
-        const buf = await this.tts(text);
-        if (buf) return await this._play(buf);
-      } catch { /* fald tilbage til browserens stemme */ }
+        let next = this.tts(parts[0]);
+        for (let i = 0; i < parts.length; i++) {
+          const buf = await next;
+          if (id !== this.speakId) return;            // et nyt svar har taget over
+          if (!buf) break;
+          next = i + 1 < parts.length ? this.tts(parts[i + 1]).catch(() => null) : null;
+          await this._play(buf);
+          if (id !== this.speakId) return;
+          played++;
+        }
+      } catch { /* fald tilbage til browserens stemme for resten */ }
+      if (id !== this.speakId) return;
+      if (played === parts.length) return this._finish();
     }
-    if (!this._speakBrowser(text)) this._endTalk();
+    if (!this._speakBrowser(parts.slice(played).join(" ") || text)) this._finish();
   }
+  _finish() { this.busy = false; this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this._endTalk(); }
   async _play(buf) {
     this.ac = this.ac || new AudioContext();
     if (this.ac.state === "suspended") await this.ac.resume();
@@ -187,12 +205,11 @@ export class Voice {
       if (v) { this.onViseme ? this.onViseme(v) : this.onMouth(v.open, v.wide - v.round); }
       requestAnimationFrame(loop);
     };
-    src.onended = () => {
-      playing = false;
-      if (this.src !== src) return;   // afbrudt af et nyt svar: det nye styrer tilstanden
-      this.busy = false; this.onViseme?.({}); this.onMouth(0, 0); this.onState("idle"); this._endTalk();
-    };
-    src.start(t0); loop();
+    return new Promise((resolve) => {
+      // slut på denne bid: speak() afgør, om der kommer mere (munden lukkes kort mellem sætningerne)
+      src.onended = () => { playing = false; if (this.src === src) this.onViseme?.({}); resolve(); };
+      src.start(t0); loop();
+    });
   }
   _speakBrowser(text) {
     if (!("speechSynthesis" in window)) return false;
@@ -216,11 +233,31 @@ export class Voice {
     u.onend = u.onerror = () => {
       clearTimeout(timer);
       if (this.utt !== u) return;     // afbrudt af et nyt svar
-      this.busy = false; this.onViseme?.({}); this.onMouth(0); this.onState("idle"); this._endTalk();
+      this._finish();
     };
     speechSynthesis.speak(u);
     return true;
   }
+}
+
+// ---------- opdeling i talebidder ----------
+// Første bid er kort (hurtig start), de næste samles til ca. 220 tegn (færre pauser og kald).
+export function speechChunks(text) {
+  const clean = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/[*_#`>]/g, "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const sents = clean.split(/(?<=[.!?:;])\s+(?=[A-ZÆØÅ0-9"„(])(?<!\b(?:kl|ca|nr|fx|dvs|bl\.a|tlf)\.\s+)/).filter(Boolean);
+  let first = sents.shift();
+  if (first.length > 90) {                     // lang første sætning: del ved første komma efter 25 tegn
+    const k = first.indexOf(",", 25);
+    if (k > 0 && k < first.length - 10) { sents.unshift(first.slice(k + 1).trim()); first = first.slice(0, k + 1); }
+  }
+  const out = [first]; let cur = "";
+  for (const s of sents) {
+    const lim = out.length === 1 ? 110 : 220;   // bid 2 kort, så den er klar før bid 1 er læst op
+    if (cur && cur.length + s.length > lim) { out.push(cur); cur = s; } else cur = cur ? cur + " " + s : s;
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 
 // ---------- lydanalyse til visemer ----------

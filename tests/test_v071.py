@@ -1,6 +1,8 @@
 """v0.7.1: Jarvis kender sin egen krop, og ønsker om at ændre sig selv går til kode-modellen."""
 from pathlib import Path
 
+import pytest
+
 from jarvis.models.router import classify
 from jarvis.personality import system_prompt
 
@@ -28,15 +30,22 @@ def test_voice_install_pins_pyav():
     assert '"av<15"' in bat
 
 
-def test_router_pauses_model_that_requires_payment():
-    import asyncio
-    from jarvis.models.router import ModelRouter, TaskProfile
+@pytest.mark.asyncio
+async def test_router_pauses_model_that_requires_payment(tmp_path, providers):
     from jarvis.models.providers import ProviderError
-    import inspect
-    src = inspect.getsource(ModelRouter.complete)
-    assert "402" in src and "_cooldown" in src
-
-
+    from jarvis.models.router import ModelRouter, UsageLedger
+    from .conftest import make_cfg
+    cfg = make_cfg(tmp_path)
+    r = ModelRouter(cfg.models, providers, cfg.budget, UsageLedger(tmp_path / "u.jsonl"))
+    q = "Hvad synes du om vejret?"
+    providers["cheap"].script = [ProviderError("ollama_cloud 402: Add usage credits or subscribe")]
+    c1 = await r.complete("s", [{"role": "user", "content": q}], classify(q))
+    assert c1.model_id == "mid/b"
+    calls = len(providers["cheap"].calls) if hasattr(providers["cheap"], "calls") else None
+    c2 = await r.complete("s", [{"role": "user", "content": q}], classify(q))
+    assert c2.model_id == "mid/b"                         # betalingskrævende model springes over
+    if calls is not None:
+        assert len(providers["cheap"].calls) == calls     # og kaldes ikke igen
 
 def test_3d_head_is_optional_and_dots_stay():
     root = Path(__file__).resolve().parents[1]

@@ -1,5 +1,4 @@
 """v0.7: push, Google Kalender, mus/tastatur-agent, stemmeserver, stemme-ID."""
-import base64
 import hashlib
 import hmac
 import importlib.util
