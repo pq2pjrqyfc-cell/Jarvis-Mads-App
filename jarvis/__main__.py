@@ -13,7 +13,25 @@ from .core.factory import build
 from .server.app import create_app
 
 
+def disable_quick_edit() -> None:
+    """Windows: et klik i det sorte vindue (QuickEdit) sætter programmet på pause. Slå det fra for dette vindue."""
+    import sys
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        h = k.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            # fjern ENABLE_QUICK_EDIT_MODE (0x40), behold ENABLE_EXTENDED_FLAGS (0x80) så ændringen gælder
+            k.SetConsoleMode(h, (mode.value & ~0x40) | 0x80)
+    except Exception:
+        pass
+
+
 def main() -> None:
+    disable_quick_edit()
     p = argparse.ArgumentParser(prog="jarvis")
     p.add_argument("--host", default="127.0.0.1", help="Brug 0.0.0.0 for adgang fra telefon på samme netværk")
     p.add_argument("--port", type=int, default=None, help="Standard: første ledige af faste porte (huskes)")
