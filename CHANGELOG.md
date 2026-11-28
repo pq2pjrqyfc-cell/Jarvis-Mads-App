@@ -1,5 +1,11 @@
 # Ændringslog
 
+## v1.1.1 – Selvtest-knap
+- System → Selvudvikling: "Kør selvtest" sender 8 "kun forslag"-ønsker til Jarvis selv, tjekker at der kommer rigtige
+  forslag (med ændring), at intet påstås anvendt og intet anvendes. Automatisk anvendelse er slået fra under kørslen,
+  den stopper ved $0,45 brugt i dag, og forslagene kasseres bagefter. Resultatet vises som tabel + notifikation.
+- Nyt: "Kassér" på forslag (ændrer ingen filer, så ingen PIN).
+
 ## v1.1.0 – Opgaver rettet, skills, flere værktøjer og modeller
 - FEJL RETTET: "Start" i Opgaver-fanen fejlede altid ("There is no current event loop") og efterlod en opgave,
   der stod som "arbejder" for evigt (og efter 3 af dem kunne ingen nye opgaver startes). Opgaver startes nu på

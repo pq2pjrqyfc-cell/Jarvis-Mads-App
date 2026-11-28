@@ -107,6 +107,8 @@
     <h3>Selvudvikling (Jarvis' egne kodeændringer)</h3>
     <div class="small">Jarvis må rette i al sin kode og sine dokumenter (aldrig nøgler eller data). Testene køres altid først i en sandkasse, og der tages backup, så alt kan rulles tilbage.</div>
     <div class="row small"><label class="toggle"><input type="checkbox" id="sdauto"> Jarvis må selv lægge ændringer ind uden at spørge (almindelige filer). Sikkerhedslaget og tests kræver stadig din PIN.</label></div>
+    <div class="row small"><button id="selftest">Kør selvtest (8 test, kun forslag, maks. $0,45)</button> <span id="selftest-status" class="dim"></span></div>
+    <table id="selftest-table" class="sttable small" hidden><thead><tr><th>Test</th><th>Resultat</th><th>Model</th><th>Sek.</th><th>Note</th></tr></thead><tbody></tbody></table>
     <ul id="selfdev" class="list small"></ul>
     <pre id="selfdev-diff" class="diff" hidden></pre>
     <h3>Audit-log</h3>

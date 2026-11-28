@@ -612,6 +612,29 @@ def create_app(j: Jarvis) -> FastAPI:
         except KeyError as e:
             raise HTTPException(404, str(e))
 
+    from ..core.selftest import SelfTest
+    selftest = SelfTest(j)
+
+    @app.get("/api/selftest", dependencies=[Depends(auth)])
+    def selftest_state():
+        return selftest.state
+
+    @app.post("/api/selftest", dependencies=[Depends(auth)])
+    async def selftest_start():
+        try:
+            return selftest.start()
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/selfdev/{pid}/discard", dependencies=[Depends(auth)])
+    def selfdev_discard(pid: str):
+        try:
+            res = j.selfdev.discard(pid)
+        except (KeyError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+        a.audit.record("selfdev_discard", id=pid)
+        return res
+
     @app.post("/api/selfdev/{pid}/{action}", dependencies=[Depends(auth)])
     async def selfdev_action(pid: str, action: str, body: PinOnly):
         if action not in ("apply", "rollback"):

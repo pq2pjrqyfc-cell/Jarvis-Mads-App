@@ -144,3 +144,7 @@ select { background:#020b12; border:1px solid var(--line); color:var(--text); bo
 @media (prefers-reduced-motion: reduce) { .task .pulse { animation:none; } }
 button.mini { font-size:11px; padding:2px 8px; margin-left:8px; vertical-align:middle; }
 .task details li { border:0; padding:0; display:list-item; border-radius:0; }
+
+.sttable { width:100%; border-collapse:collapse; margin:6px 0; }
+.sttable th, .sttable td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+.sttable td:last-child { overflow-wrap:anywhere; }

@@ -293,6 +293,15 @@ class SelfDev:
                                                       "så den Python-kode bliver brugt." if needs_restart
                                                       else " Genindlæs siden for at se den.")}
 
+    def discard(self, pid: str) -> dict:
+        """Kassér et forslag, der ikke er anvendt (ændrer ingen filer, så ingen PIN)."""
+        meta = self._meta(pid)
+        if meta["status"] not in ("proposed", "tests_failed", "outdated"):
+            raise RuntimeError("Kun forslag, der ikke er anvendt, kan kasseres")
+        meta["status"] = "discarded"
+        self._save(meta)
+        return {"ok": True, "id": pid, "message": "Forslaget er kasseret."}
+
     def rollback(self, pid: str) -> dict:
         meta = self._meta(pid)
         if meta["status"] != "applied":

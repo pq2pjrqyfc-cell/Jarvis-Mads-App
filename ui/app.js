@@ -624,7 +624,7 @@ addEventListener("focus", checkVersion);
 document.addEventListener("focusout", () => { if (window.__pendingReload && !document.activeElement?.value) location.reload(); });
 
 // ---- selvudvikling ----
-const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet" };
+const SD_STATUS = { proposed: "venter på dig", tests_failed: "tests fejlede", applied: "anvendt", rolled_back: "rullet tilbage", outdated: "forældet", discarded: "kasseret" };
 // v0.9: ændringen vises i et stort, læsbart vindue med farver (grøn = tilføjet, rød = fjernet)
 function showDiff(it, diff) {
   $("difftitle").textContent = it.summary || "Ændring";
@@ -669,11 +669,35 @@ async function loadSelfdev() {
         loadSelfdev();
       };
       if (it.status === "proposed" || it.status === "tests_failed") mk("Godkend", () => act("apply", "Din PIN for at teste og anvende ændringen"));
+      if (["proposed", "tests_failed", "outdated"].includes(it.status)) mk("Kassér", async () => {
+        try { await api(`/api/selfdev/${it.id}/discard`, { method: "POST" }); toast("Forslaget er kasseret."); } catch (e) { toast("Fejl: " + e.message, "warning"); }
+        loadSelfdev();
+      });
       if (it.status === "applied") mk("Rul tilbage", () => act("rollback", "Din PIN for at rulle ændringen tilbage"));
       li.append(txt, btns); ul.appendChild(li);
     }
   } catch {}
 }
+
+function renderSelftest(s) {
+  const st = $("selftest-status"), tb = $("selftest-table"); if (!st) return;
+  const n = s.rows?.length || 0, ok = (s.rows || []).filter(r => r.result === "bestået").length;
+  st.textContent = s.status === "running" ? `Kører… ${n} af 8 færdige` : s.status === "done" ? `Færdig: ${ok} af ${n} bestået · brugt $${(s.spent || 0).toFixed(3)}` : "";
+  $("selftest").disabled = s.status === "running";
+  tb.hidden = !n; const body = tb.querySelector("tbody"); body.innerHTML = "";
+  for (const r of s.rows || []) {
+    const tr = document.createElement("tr");
+    for (const v of [r.test, r.result, r.model || "", r.sek ?? "", r.note || ""]) { const td = document.createElement("td"); td.textContent = v; tr.append(td); }
+    tr.className = r.result === "bestået" ? "st-done" : "st-failed"; tr.title = r.svar || ""; body.append(tr);
+  }
+  clearTimeout(window._stPoll);
+  if (s.status === "running") window._stPoll = setTimeout(async () => { try { renderSelftest(await api("/api/selftest")); } catch {} loadSelfdev(); }, 4000);
+}
+$("selftest")?.addEventListener("click", async () => {
+  try { renderSelftest(await api("/api/selftest", { method: "POST" })); toast("Selvtesten kører. Det tager et par minutter."); }
+  catch (e) { toast("Fejl: " + e.message, "warning"); }
+});
+(async () => { try { renderSelftest(await api("/api/selftest")); } catch {} })();
 
 $("facemode")?.addEventListener("change", (e) => setFace(e.target.value));
 if ($("facemode")) $("facemode").value = faceMode;
