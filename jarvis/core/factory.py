@@ -126,6 +126,10 @@ def build(cfg: Config, providers=None) -> Jarvis:
     assistant.intents.append(hue_mod.make_intent(hue))
     notifier = Notifier(dd, bus, settings)
     cc.notify = lambda text: notifier.notify(text, priority="important")
+    assistant.skills.on_change = lambda sk, why, zp: notifier.notify(
+        f"Jarvis har forbedret sin skill '{sk.name}' (nu v{sk.version}): {why[:160]}. "
+        f"Til Claude: upload {zp.name} fra data\\skills\\_claude_export under Indstillinger → Skills "
+        "(erstat den gamle). Kan rulles tilbage med skill_rollback.", priority="normal")
     sd.on_auto_apply = lambda meta, res: notifier.notify(
         f"Jarvis har selv ændret sin kode: {meta.get('summary', '')} ({', '.join(meta.get('files', []))}). "
         "Kan rulles tilbage under System → Selvudvikling.", priority="important")

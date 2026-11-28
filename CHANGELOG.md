@@ -1,5 +1,16 @@
 # Ændringslog
 
+## v1.2.0 – Fejlsøgnings-skill og selvforbedrende skills
+- Ny indbygget skill teknisk-fejlsoegning (Mads' Claude-skill, v1.1): trin-for-trin fejlsøgning med sikkerhedstjek,
+  hypoteser med status og verifikation. Aktiveres af fx "virker ikke", printer, wifi, bluescreen, driver.
+- Selvforbedring: efter en fejlsøgning vurderer Jarvis sine svagheder, finder den bedste løsning online
+  (officielle kilder først) og gemmer den med det nye værktøj skill_learn under "Lærte erfaringer".
+  skill_update omskriver hele vejledningen (kun i en tur uden indhold udefra), skill_history og skill_rollback.
+- Sikkerhed: erfaringer fra nettet skal have en kilde, filtreres for prompt injection, farlige kommandoer,
+  download-links til programmer og hemmeligheder, højst 8 pr. dag, og markeres "fundet online".
+- Rettede skills gemmes i data/skills/<navn>/ (originalen røres ikke), gammel version i history/, ændringslog.
+- Synk til Claude: hver ændring laver data/skills/_claude_export/<navn>.zip til upload i Claude, og Jarvis giver besked.
+
 ## v1.1.0 – Opgaver rettet, skills, flere værktøjer og modeller
 - FEJL RETTET: "Start" i Opgaver-fanen fejlede altid ("There is no current event loop") og efterlod en opgave,
   der stod som "arbejder" for evigt (og efter 3 af dem kunne ingen nye opgaver startes). Opgaver startes nu på
